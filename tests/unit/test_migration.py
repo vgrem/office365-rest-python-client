@@ -57,6 +57,12 @@ from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.lookup import FieldLookup
 from office365.sharepoint.listitems.listitem import ListItem
+from office365.sharepoint.lists.list import (
+    LIBRARY_ONLY_SETTINGS,
+    SETTING_DEPENDS_ON,
+    SETTING_ORDER,
+    VALIDATION_SETTINGS,
+)
 from office365.sharepoint.lists.list import List as SPList
 
 # --- what a portable export is --------------------------------------------------------
@@ -445,13 +451,15 @@ def test_a_capture_asks_for_declared_columns_only():
 
 
 def test_the_list_settings_a_capture_replays_are_the_ones_the_list_declares():
-    """Which settings make up a list's definition is the list's; in what order they go, policy."""
+    """Which settings make up a list's definition is the list's -- and so is the order they go in."""
     declarable_name = set(TypeSchema.of(SPList).columns_of_facet(DEFINITION))
-    replayed = set(structure_module._LIST_SETTING_ORDER) | set(structure_module._VALIDATION_SETTING_NAMES)
 
-    assert replayed == declarable_name
+    assert set(SETTING_ORDER) | set(VALIDATION_SETTINGS) == declarable_name
     # A library-only setting is one of the settings, not a setting of its own.
-    assert structure_module._LIBRARY_SETTING_NAMES <= set(structure_module._LIST_SETTING_ORDER)
+    assert LIBRARY_ONLY_SETTINGS <= set(SETTING_ORDER)
+    # A limit is written after the flag it depends on; a change set would refuse it otherwise.
+    for limit, flag in SETTING_DEPENDS_ON.items():
+        assert SETTING_ORDER.index(flag) < SETTING_ORDER.index(limit)
 
 
 # --- what a client is told about the work it is doing ---------------------------------

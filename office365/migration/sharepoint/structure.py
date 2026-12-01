@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from office365.migration.map import ContentTypeMap
-from office365.runtime.client_request_exception import ClientRequestException
+from office365.runtime.client_request_exception import ClientRequestException, refusal
 from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.schema import TypeSchema
@@ -78,9 +78,13 @@ from office365.sharepoint.fields.schema import (
     CONTAINER_ATTRIBUTES,
     SERVER_ASSIGNED_ATTRIBUTES,
     FieldSchema,
-    formula_comparable,
 )
 from office365.sharepoint.lists.base_type import is_document_library
+from office365.sharepoint.lists.list import (
+    LIBRARY_ONLY_SETTINGS,
+    SETTING_ORDER,
+    VALIDATION_SETTINGS,
+)
 from office365.sharepoint.permissions import SiteLevel, site_access
 
 if TYPE_CHECKING:
@@ -135,40 +139,6 @@ _FIELD_SELECT = [
     "AllowMultipleValues",
 ]
 
-#: List container settings captured with the structure, in the order they must be
-#: applied (versioning before its limits, moderation and versioning before the
-#: draft-item policy). Every name is live-verified writable over REST.
-_LIST_SETTING_ORDER = (
-    "EnableVersioning",
-    "EnableMinorVersions",
-    "MajorVersionLimit",
-    "MajorWithMinorVersionsLimit",
-    "ForceCheckout",
-    "EnableModeration",
-    "DraftVersionVisibility",
-    "EnableAttachments",
-    "ReadSecurity",
-    "WriteSecurity",
-)
-
-#: Minor versions, their limit and required check-out only exist on document
-#: libraries - a plain list rejects them ("The list does not support minor
-#: versioning"), so they are captured only where they can be replayed.
-_LIBRARY_SETTING_NAMES = frozenset({"EnableMinorVersions", "MajorWithMinorVersionsLimit", "ForceCheckout"})
-
-#: List validation names columns in its formula, so it is applied only once the
-#: columns have been created.
-_VALIDATION_SETTING_NAMES = ("ValidationFormula", "ValidationMessage")
-
-#: A version limit only exists while the matching versioning flavour is on; the
-#: server rejects the write outright ("Versioning must be enabled and the number of
-#: major versions must be between 1 and 50000"), so a limit whose flag is off in the
-#: snapshot is skipped instead of sent to bounce.
-_SETTING_DEPENDS_ON = {
-    "MajorVersionLimit": "EnableVersioning",
-    "MajorWithMinorVersionsLimit": "EnableMinorVersions",
-}
-
 #: ``SchemaXml`` attributes a faithful re-create legitimately changes: the ones that
 #: name a container (:data:`~office365.sharepoint.fields.schema.CONTAINER_ATTRIBUTES`)
 #: and the ones the service assigns when it stores a definition
@@ -178,24 +148,6 @@ _SETTING_DEPENDS_ON = {
 #: hold is what SharePoint means, so the library names them; that a faithful copy may
 #: differ on them is this module's verdict, so the composition is here.
 SCHEMA_ATTRIBUTE_NOISE = CONTAINER_ATTRIBUTES | SERVER_ASSIGNED_ATTRIBUTES
-
-
-def comparable_setting(name: str, value: object) -> object:
-    """A list setting value in the form its own read-back is expected to take.
-
-    ``object`` in and ``object`` out: a setting is captured from one list, handed to another and
-    compared for equality, never computed with, so the module declines to name what a setting holds.
-    """
-    if name == "ValidationFormula" and value is not None:
-        return formula_comparable(str(value))
-    return value
-
-
-def _setting_names(base_type: Optional[int]) -> List[str]:
-    """The container settings worth capturing for a list of this base type."""
-    if is_document_library(base_type):
-        return list(_LIST_SETTING_ORDER)
-    return [name for name in _LIST_SETTING_ORDER if name not in _LIBRARY_SETTING_NAMES]
 
 
 @dataclass
@@ -492,8 +444,12 @@ def capture_list_structure(sp_list: SPList) -> ListStructure:
     # permissions, validation) travel with the columns: a target list created from
     # its template alone keeps the template defaults, so a moderated or
     # version-limited source would lose that policy.
-    setting_names = [*_LIST_SETTING_ORDER, *_VALIDATION_SETTING_NAMES]
+    setting_names = [*SETTING_ORDER, *VALIDATION_SETTINGS]
     sp_list.ensure_properties(setting_names).execute_query()
+
+    # Minor versions, their limit and required check-out exist only on document libraries, so
+    # they are captured only where they can be replayed.
+    library_only = set() if sp_list.is_document_library else LIBRARY_ONLY_SETTINGS
 
     structure = ListStructure(
         title=sp_list.title,
@@ -503,8 +459,8 @@ def capture_list_structure(sp_list: SPList) -> ListStructure:
         content_types_enabled=sp_list.content_types_enabled,
         settings={
             name: value
-            for name in [*_setting_names(sp_list.base_type), *_VALIDATION_SETTING_NAMES]
-            if (value := sp_list.properties.get(name)) is not None
+            for name in setting_names
+            if name not in library_only and (value := sp_list.properties.get(name)) is not None
         },
     )
 
@@ -860,96 +816,16 @@ def _apply_formatting(sp_list: SPList, structure: ListStructure, warnings: List[
 def _apply_list_settings(sp_list: SPList, structure: ListStructure, warnings: List[str], *, validation: bool) -> None:
     """Apply the captured container settings the target does not already carry.
 
-    Only *differing* settings are written (one GET reads the target's current
-    values first): a target created from the list template already carries most of
-    them, and blindly ``MERGE``-ing an equal value is both a needless request and a
-    false alarm — SharePoint rejects some of those writes for policy reasons (a
-    version limit with versioning off, a system library that grants no write) even
-    though the target is already correct.
-
-    The remaining settings are then written together, in one ``$batch``, instead of
-    one round-trip each. A change set is atomic, so a rejection does not produce a
-    half-applied list with a misleading ``200`` per survivor: the batch either
-    applies in full or does not apply at all, and the caller falls back to writing
-    each setting on its own — the same per-setting isolation as before, with the
-    same warning text — so a policy the target list type cannot express (minor
-    versions on a plain list, for instance) stays a fidelity note, not an error.
+    Which settings are missing, which a list of this type cannot carry and which have to land in
+    one update are :meth:`~office365.sharepoint.lists.list.List.ensure_settings`'s to answer; what
+    a refusal means for the migration is this function's, so the server's sentence becomes a
+    fidelity note instead of an error.
     """
-    title = structure.title or sp_list.title
-    if not title:
-        return
-    wanted = {
-        name: value
-        for name, value in structure.settings.items()
-        if (name in _VALIDATION_SETTING_NAMES) is validation
-        and not (name in _LIBRARY_SETTING_NAMES and not structure.is_document_library)
-        and _setting_is_expressible(name, structure.settings)
-    }
-    if not wanted:
-        return
-    current = _current_settings(sp_list, list(wanted))
-    differing = {
-        name: value
-        for name, value in wanted.items()
-        if name not in current or comparable_setting(name, current[name]) != comparable_setting(name, value)
-    }
-    if not differing:
-        return
-    if len(differing) > 1 and _write_settings_together(sp_list, title, differing):
-        return
-    for name, value in differing.items():
-        _write_setting(sp_list, title, name, value, warnings)
-
-
-def _write_settings_together(sp_list: SPList, title: str, settings: Dict[str, object]) -> bool:
-    """Try to apply every setting in one ``$batch``; report whether it took.
-
-    Returns ``False`` when the server refused something, in which case nothing was
-    applied: a change set is atomic, so its sub-responses saying ``200`` is not
-    evidence that the write survived.
-    """
-    with sp_list.context.collect_batch_failures() as failures:
-        for name, value in settings.items():
-            handle = sp_list.context.web.lists.get_by_title(title)
-            handle.set_property(name, value)
-            handle.update()
-        try:
-            sp_list.context.execute_batch()
-        except Exception as exc:  # noqa: BLE001 - the whole batch failed, nothing landed
-            logger.debug("list settings were not applied in one batch: %s", _rejection(exc))
-            return False
-    return not failures
-
-
-def _write_setting(sp_list: SPList, title: str, name: str, value: object, warnings: List[str]) -> None:
-    """Write one setting through its own list handle, so a rejection stays its own."""
-    handle = sp_list.context.web.lists.get_by_title(title)
-    handle.set_property(name, value)
-    try:
-        handle.update().execute_query()
-    except Exception as exc:  # noqa: BLE001 - any rejection is a fidelity note
-        warning = f"list setting '{name}' was not applied: {_rejection(exc)}"
+    wanted = {name: value for name, value in structure.settings.items() if (name in VALIDATION_SETTINGS) is validation}
+    for name, reason in sp_list.ensure_settings(wanted).items():
+        warning = f"list setting '{name}' was not applied: {reason}"
         logger.debug(warning)
         warnings.append(warning)
-
-
-def _setting_is_expressible(name: str, settings: Dict[str, object]) -> bool:
-    """Whether a captured setting can be applied given the snapshot's other values."""
-    dependency = _SETTING_DEPENDS_ON.get(name)
-    return dependency is None or bool(settings.get(dependency))
-
-
-def _current_settings(sp_list: SPList, names: List[str]) -> Dict[str, object]:
-    """The target list's current values for the settings about to be applied."""
-    sp_list.ensure_properties(names)
-    sp_list.get().execute_query()
-    return {name: sp_list.properties.get(name) for name in names if sp_list.properties.get(name) is not None}
-
-
-def _rejection(exc: Exception) -> str:
-    """The server's own wording for a rejected write, trimmed for a warning."""
-    message = getattr(exc, "message", None) or str(exc)
-    return message.strip()[:200]
 
 
 def _content_type_label(content_type: ContentType) -> str:
@@ -1057,7 +933,7 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
         missing = [name for name in linkable if name not in linked]
         for internal_name in missing:
             reason = refused.get((label, internal_name))
-            suffix = f": {_rejection(reason)}" if reason is not None else ""
+            suffix = f": {refusal(reason)}" if reason is not None else ""
             warning = f"content type '{label}': column '{internal_name}' was not linked{suffix}"
             logger.debug(warning)
             warnings.append(warning)
@@ -1066,7 +942,7 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
         try:
             content_type.field_links.reorder(linkable).execute_query()
         except ClientRequestException as exc:
-            warning = f"content type '{label}': field link order was not applied: {_rejection(exc)}"
+            warning = f"content type '{label}': field link order was not applied: {refusal(exc)}"
             logger.debug(warning)
             warnings.append(warning)
     return warnings

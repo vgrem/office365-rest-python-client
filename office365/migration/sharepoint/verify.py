@@ -27,9 +27,9 @@ from office365.migration.sharepoint.structure import (
     FieldDefinition,
     ListStructure,
     capture_list_structure,
-    comparable_setting,
 )
 from office365.sharepoint.fields.schema import FieldSchema
+from office365.sharepoint.lists.list import comparable_setting
 
 if TYPE_CHECKING:
     from office365.sharepoint.lists.list import List as SPList

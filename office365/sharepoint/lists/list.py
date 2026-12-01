@@ -8,6 +8,7 @@ from uuid import UUID
 
 from typing_extensions import Self
 
+from office365.runtime.client_request_exception import refusal
 from office365.runtime.client_result import ClientResult
 from office365.runtime.client_value_collection import ClientValueCollection
 from office365.runtime.paths.resource_path import ResourcePath
@@ -33,6 +34,7 @@ from office365.sharepoint.fields.collection import FieldCollection
 from office365.sharepoint.fields.creation_information import FieldCreationInformation
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.related_field_collection import RelatedFieldCollection
+from office365.sharepoint.fields.schema import formula_comparable
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.files.checked_out_file_collection import (
     CheckedOutFileCollection,
@@ -152,6 +154,52 @@ if TYPE_CHECKING:
     from office365.sharepoint.workflow.associations.association import (
         WorkflowAssociation,
     )
+
+
+#: The container settings a list's definition consists of, in the order the service accepts
+#: them: versioning before its limits, not for tidiness but because a limit whose flag is
+#: absent is refused outright ("Versioning must be enabled and the number of major versions
+#: must be between 1 and 50000"). Each one is a member this class stamps ``DEFINITION``.
+SETTING_ORDER = (
+    "EnableVersioning",
+    "EnableMinorVersions",
+    "MajorVersionLimit",
+    "MajorWithMinorVersionsLimit",
+    "ForceCheckout",
+    "EnableModeration",
+    "DraftVersionVisibility",
+    "EnableAttachments",
+    "ReadSecurity",
+    "WriteSecurity",
+)
+
+#: Settings only a document library carries: a plain list rejects them ("The list does not
+#: support minor versioning"), so they are neither captured nor replayed for one.
+LIBRARY_ONLY_SETTINGS = frozenset({"EnableMinorVersions", "MajorWithMinorVersionsLimit", "ForceCheckout"})
+
+#: Settings whose value names columns, so they can only be written once those exist -- list
+#: validation and the message that carries its verdict to the user.
+VALIDATION_SETTINGS = ("ValidationFormula", "ValidationMessage")
+
+#: A limit exists only while the versioning flavour it belongs to is on; the service refuses
+#: the write rather than ignoring it, so a limit whose flag is off is skipped instead.
+SETTING_DEPENDS_ON = {
+    "MajorVersionLimit": "EnableVersioning",
+    "MajorWithMinorVersionsLimit": "EnableMinorVersions",
+}
+
+
+def comparable_setting(name: str, value: object) -> object:
+    """A setting value in the form its own read-back takes, so that the two compare equal.
+
+    A list validation *formula* reads back re-spelled (whitespace, bracket style), which is why
+    it is folded through :func:`~office365.sharepoint.fields.schema.formula_comparable`; the
+    message beside it is prose and is compared as written. ``object`` in and out: a setting is
+    captured from one list, handed to another and compared for equality, never computed with.
+    """
+    if name == "ValidationFormula" and value is not None:
+        return formula_comparable(str(value))
+    return value
 
 
 #: The ceilings on a list's own shape and on what a query against it may do: its item count,
@@ -897,6 +945,90 @@ class List(SecurableObject):
                 self.update()
 
         return self.ensure_property("ContentTypesEnabled").after_execute(_enable)
+
+    @site_access(SiteLevel.MANAGE)
+    def ensure_settings(self, settings: Mapping[str, object]) -> Dict[str, str]:
+        """Write the container settings this list does not already carry.
+
+        Unlike the other ``ensure_*`` verbs this one reports instead of queueing: the answer —
+        which settings this list refused, and in the service's own words — only exists once the
+        writes have run.
+
+        What the service makes non-obvious, in one place:
+
+        * a setting that already reads back equal is not written at all: merging an equal value
+          is a needless request, and some of them bounce for policy reasons even though the list
+          is already right (a limit on a system library that grants no write);
+        * a setting whose enabling setting is off is skipped rather than sent to bounce, and so
+          is a document-library-only setting on a list that is not one;
+        * the differing settings go out as one entity update, in :data:`SETTING_ORDER` order,
+          since that order is the one the service validates them in. One update is atomic: when
+          it does not land, nothing did, and each setting is then written on its own -- so a
+          policy this list cannot express (required check-out on a library without it, say) is
+          one refusal and not the reason the rest were lost.
+
+        Args:
+            settings: Setting name mapped to value, as a captured definition holds them.
+
+        Returns:
+            The reason the service gave for each refused setting, keyed by name: empty when
+            every setting was written or was already equal.
+        """
+        names = [name for name in SETTING_ORDER if name in settings]
+        names.extend(name for name in settings if name not in SETTING_ORDER)
+        declared = [name for name in names if name in self._schema.properties]
+        # Whether a library-only setting can be carried is the list's base type's answer, so the
+        # read covers it too -- the list this is called on may carry nothing but its address.
+        read = [*declared, "BaseType"] if LIBRARY_ONLY_SETTINGS.intersection(declared) else declared
+        if read:
+            self.ensure_properties(read, refresh=True).execute_query()
+        wanted = {name: settings[name] for name in names if self._setting_is_writable(name, settings)}
+        differing = {
+            name: value
+            for name, value in wanted.items()
+            if comparable_setting(name, self.properties.get(name)) != comparable_setting(name, value)
+        }
+        if not differing:
+            return {}
+        # One setting is its own update, so there is nothing for a combined write to save.
+        landed = len(differing) > 1 and self._write_settings_together(differing)
+        refused = {} if landed else self._write_settings_one_by_one(differing)
+        for name, value in differing.items():
+            if name not in refused:
+                # The write went through a sibling handle (see ``_write_settings_one_by_one``),
+                # so this object's own copy is told without becoming a pending change again.
+                self.set_property(name, value, False)
+        return refused
+
+    def _setting_is_writable(self, name: str, settings: Mapping[str, object]) -> bool:
+        """Whether this list can carry the setting at all, given the definition's other values."""
+        if name in LIBRARY_ONLY_SETTINGS and not self.is_document_library:
+            return False
+        dependency = SETTING_DEPENDS_ON.get(name)
+        return dependency is None or bool(settings.get(dependency))
+
+    def _write_settings_together(self, settings: Dict[str, object]) -> bool:
+        """Carry every setting in one entity update, so they land together or not at all."""
+        handle = List(self.context, self.resource_path)
+        for name, value in settings.items():
+            handle.set_property(name, value)
+        try:
+            handle.update().execute_query()
+        except Exception:  # noqa: BLE001 - an update that did not land applied nothing
+            return False
+        return True
+
+    def _write_settings_one_by_one(self, settings: Dict[str, object]) -> Dict[str, str]:
+        """Write each setting on its own, so a rejection stays its own; return the refusals."""
+        refused: Dict[str, str] = {}
+        for name, value in settings.items():
+            handle = List(self.context, self.resource_path)
+            handle.set_property(name, value)
+            try:
+                handle.update().execute_query()
+            except Exception as exc:  # noqa: BLE001 - any rejection is an answer, not a crash
+                refused[name] = refusal(exc)
+        return refused
 
     def ensure_field(
         self,

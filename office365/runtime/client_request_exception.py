@@ -70,6 +70,17 @@ class ErrorPayload:
         return type_name or None
 
 
+def refusal(exc: Exception, limit: int = 200) -> str:
+    """The server's own wording for a refused request, trimmed to a one-line note.
+
+    A refusal is quoted, not paraphrased: the service explains why it said no better than a
+    caller can guess, and a report is where that sentence belongs. ``limit`` caps it because
+    a note goes into a warning list, not into a log.
+    """
+    message = getattr(exc, "message", None) or str(exc)
+    return message.strip()[:limit]
+
+
 def _parse_error(response: Response) -> dict:
     try:
         error = response.json().get("error", {})
