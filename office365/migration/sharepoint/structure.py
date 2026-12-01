@@ -276,6 +276,32 @@ class FieldDefinition:
         return data
 
     @classmethod
+    def from_field(cls, field: Field) -> "FieldDefinition":
+        """The definition of a live column.
+
+        The schema is taken as a *copy*: ``SchemaXml`` names the site that defined the
+        column (``SourceID``) and the version it was written at, neither of which belongs
+        to the column recreated on a target.
+        """
+        return cls(
+            internal_name=field.internal_name or "",
+            title=field.title,
+            field_type_kind=field.field_type_kind,
+            type_as_string=field.type_as_string,
+            allow_multiple_values=field.properties.get("AllowMultipleValues"),
+            schema_xml=field.schema_xml_for_copy(),
+            required=field.required,
+            hidden=field.hidden,
+            read_only=field.read_only_field,
+            from_base_type=field.from_base_type,
+            can_be_deleted=field.can_be_deleted,
+            group=field.group,
+            description=field.description,
+            custom_formatter=field.custom_formatter,
+            client_side_component_id=field.client_side_component_id,
+        )
+
+    @classmethod
     def from_dict(cls, data: JsonObject) -> "FieldDefinition":
         kind = data.get("field_type_kind")
         return cls(
@@ -488,7 +514,7 @@ def capture_list_structure(sp_list: SPList) -> ListStructure:
     )
 
     loaded_fields = sp_list.fields.select(list(_FIELD_SELECT)).get().execute_query()
-    structure.fields = [_field_definition(field) for field in loaded_fields if _is_capturable_field(field)]
+    structure.fields = [FieldDefinition.from_field(field) for field in loaded_fields if _is_capturable_field(field)]
     replayable = {field.internal_name for field in structure.fields if field.internal_name}
 
     for content_type in sp_list.content_types.get().execute_query():
@@ -498,7 +524,7 @@ def capture_list_structure(sp_list: SPList) -> ListStructure:
         structure.content_types.append(_content_type_definition(content_type, links, replayable))
 
     for view in sp_list.views.get().execute_query():
-        if getattr(view, "hidden", False) or getattr(view, "personal_view", False):
+        if view.hidden or view.personal_view:
             continue
         field_names = list(view.view_fields.get().execute_query())
         structure.views.append(_view_definition(view, field_names))
@@ -612,31 +638,6 @@ def _ensure_taxonomy_field(container: SPList | Web, definition: FieldDefinition,
 def _is_provisionable_content_type(definition: ContentTypeDefinition) -> bool:
     """Skip base content types — they already exist on any target list."""
     return is_custom_content_type_id(definition.string_id)
-
-
-def _schema_for_copy(field: Field) -> Optional[str]:
-    """``SchemaXml`` stripped of origin attributes (``SourceID``/``Version``)."""
-    return field.schema_xml_for_copy()
-
-
-def _field_definition(field: Field) -> FieldDefinition:
-    return FieldDefinition(
-        internal_name=field.internal_name or "",
-        title=field.title,
-        field_type_kind=field.field_type_kind,
-        type_as_string=field.type_as_string,
-        allow_multiple_values=field.properties.get("AllowMultipleValues"),
-        schema_xml=_schema_for_copy(field),
-        required=field.required,
-        hidden=field.hidden,
-        read_only=field.read_only_field,
-        from_base_type=field.from_base_type,
-        can_be_deleted=field.can_be_deleted,
-        group=field.group,
-        description=field.description,
-        custom_formatter=field.custom_formatter,
-        client_side_component_id=field.client_side_component_id,
-    )
 
 
 def _content_type_definition(
@@ -1352,7 +1353,7 @@ def _web_field_definition(web: Web, name: str) -> Optional[FieldDefinition]:
     except Exception as e:  # noqa: BLE001 — an unreadable column is reported by the caller
         logger.debug("read web column '%s' failed: %s", name, e)
         return None
-    return _field_definition(field)
+    return FieldDefinition.from_field(field)
 
 
 def _web_column_exists(web: Web, name: str) -> bool:
