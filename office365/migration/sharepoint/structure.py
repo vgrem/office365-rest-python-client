@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import asdict, dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
@@ -73,7 +72,12 @@ from office365.sharepoint.fields.field import (
     is_taxonomy_column,
     schema_property,
 )
-from office365.sharepoint.fields.schema import CONTAINER_ATTRIBUTES, SERVER_ASSIGNED_ATTRIBUTES, FieldSchema
+from office365.sharepoint.fields.schema import (
+    CONTAINER_ATTRIBUTES,
+    SERVER_ASSIGNED_ATTRIBUTES,
+    FieldSchema,
+    formula_comparable,
+)
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.lists.base_type import is_document_library
 from office365.sharepoint.permissions import SiteLevel, site_access
@@ -99,6 +103,7 @@ __all__ = [
     "ContentTypeDefinition",
     "FieldDefinition",
     "ListStructure",
+    "SCHEMA_ATTRIBUTE_NOISE",
     "STRUCTURE_SUFFIX",
     "ViewDefinition",
     "WebScopeProvisionReport",
@@ -172,11 +177,6 @@ _SETTING_DEPENDS_ON = {
     "MajorWithMinorVersionsLimit": "EnableMinorVersions",
 }
 
-#: SharePoint rewrites a list validation formula on write (it dropped the brackets
-#: around a column reference: ``=IF([Title]="",TRUE,FALSE)`` was stored as
-#: ``=IF(Title="",TRUE,FALSE)``), so both sides are compared without decoration.
-_FORMULA_NOISE = re.compile(r"[\s\[\]]")
-
 #: ``SchemaXml`` attributes a faithful re-create legitimately changes: the ones that
 #: name a container (:data:`~office365.sharepoint.fields.schema.CONTAINER_ATTRIBUTES`)
 #: and the ones the service assigns when it stores a definition
@@ -185,7 +185,7 @@ _FORMULA_NOISE = re.compile(r"[\s\[\]]")
 #: default, formula, validation — must reproduce. Which attributes those two families
 #: hold is what SharePoint means, so the library names them; that a faithful copy may
 #: differ on them is this module's verdict, so the composition is here.
-_SCHEMA_ATTRIBUTE_NOISE = CONTAINER_ATTRIBUTES | SERVER_ASSIGNED_ATTRIBUTES
+SCHEMA_ATTRIBUTE_NOISE = CONTAINER_ATTRIBUTES | SERVER_ASSIGNED_ATTRIBUTES
 
 
 def comparable_setting(name: str, value: object) -> object:
@@ -195,50 +195,8 @@ def comparable_setting(name: str, value: object) -> object:
     compared for equality, never computed with, so the module declines to name what a setting holds.
     """
     if name == "ValidationFormula" and value is not None:
-        return _FORMULA_NOISE.sub("", str(value))
+        return formula_comparable(str(value))
     return value
-
-
-def _comparable_attribute(name: str, value: str) -> str:
-    """A schema attribute in the form its own read-back is expected to take."""
-    if name in {"ValidationFormula", "Formula"}:
-        return _FORMULA_NOISE.sub("", value)
-    return value
-
-
-def comparable_schema(schema_xml: Optional[str]) -> dict[str, str | tuple[str, ...]]:
-    """A column's ``SchemaXml`` reduced to the parts a faithful copy reproduces.
-
-    Returns the column's attributes and its value-bearing child elements
-    (``Default``, ``CHOICES``, ``Formula``, ``FieldRefs``) keyed by name, with the
-    site-specific and server-assigned attributes dropped (see
-    :data:`_SCHEMA_ATTRIBUTE_NOISE`). Values are normalized the way their own
-    read-back comes back: a formula without brackets/whitespace and a choice list as
-    a tuple of its options. Unparsable schema yields an empty mapping, so an
-    unreadable column is never reported as a difference.
-    """
-    try:
-        schema = FieldSchema.parse(schema_xml)
-    except ValueError:
-        return {}
-    if schema is None:
-        return {}
-    comparable: dict[str, str | tuple[str, ...]] = {
-        f"attribute {name}": _comparable_attribute(name, value)
-        for name, value in sorted(schema.attributes.items())
-        if name not in _SCHEMA_ATTRIBUTE_NOISE
-    }
-    for name in schema.child_names:
-        tag = name.upper()
-        if tag == "CHOICES":
-            comparable["choices"] = schema.choices
-        elif tag == "FIELDREFS":
-            comparable["field references"] = schema.field_reference_names
-        elif tag in {"FORMULA", "VALIDATIONFORMULA"}:
-            comparable[tag.lower()] = _FORMULA_NOISE.sub("", schema.child_text(name) or "")
-        else:
-            comparable[tag.lower()] = (schema.child_text(name) or "").strip()
-    return comparable
 
 
 def _setting_names(base_type: Optional[int]) -> List[str]:

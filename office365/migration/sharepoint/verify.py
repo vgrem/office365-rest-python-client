@@ -23,12 +23,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from office365.migration.sharepoint.structure import (
+    SCHEMA_ATTRIBUTE_NOISE,
     FieldDefinition,
     ListStructure,
     capture_list_structure,
-    comparable_schema,
     comparable_setting,
 )
+from office365.sharepoint.fields.schema import FieldSchema
 
 if TYPE_CHECKING:
     from office365.sharepoint.lists.list import List as SPList
@@ -43,8 +44,8 @@ def _column_mismatches(source: FieldDefinition, target: FieldDefinition) -> list
     dropped, a choice list truncated, a validation formula lost — and comparing
     columns by name alone would report that list as ``OK``.
     """
-    expected = comparable_schema(source.schema_xml)
-    actual = comparable_schema(target.schema_xml)
+    expected = FieldSchema.comparable(source.schema_xml, ignore=SCHEMA_ATTRIBUTE_NOISE)
+    actual = FieldSchema.comparable(target.schema_xml, ignore=SCHEMA_ATTRIBUTE_NOISE)
     if not expected or not actual:
         return []  # unreadable schema on either side: reported as missing/unknown, not as a difference
     return [

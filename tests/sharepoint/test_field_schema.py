@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import ClassVar, Optional
 
-from office365.migration.sharepoint.structure import comparable_schema, rewrite_lookup_schema
+from office365.migration.sharepoint.structure import rewrite_lookup_schema
 from office365.runtime.converters.scalars import normalize_guid
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import ORIGIN_ATTRIBUTES, FieldSchema
@@ -89,7 +89,7 @@ class TestFieldSchema(SPTestCase):
         self.assertEqual(FieldSchema.parse(read_back.schema_xml).list_id, FieldSchema.parse(rewritten).list_id)
         # The service echoed the definition back; only the origin attributes it adds
         # itself (and the list id, which is by definition different) are ignored.
-        self.assertEqual(comparable_schema(rewritten), comparable_schema(read_back.schema_xml))
+        self.assertEqual(FieldSchema.comparable(rewritten), FieldSchema.comparable(read_back.schema_xml))
 
     def test_03_an_edit_reaches_the_root_and_nothing_else(self):
         """A child that carries the same attribute names is left alone.

@@ -15,9 +15,10 @@ validated against the spec.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Mapping, Optional, Tuple
+from typing import Iterable, Mapping, Optional, Tuple
 from xml.etree import ElementTree
 
 #: The attributes that name a definition's *origin*: the web/list it was copied from
@@ -36,6 +37,25 @@ CONTAINER_ATTRIBUTES = frozenset({LIST_ATTRIBUTE, "ListId", "WebId", "SourceID"}
 #: column it maps to and that column's ordinal, and the hidden column a taxonomy column
 #: keeps its labels in.
 SERVER_ASSIGNED_ATTRIBUTES = frozenset({"ID", "ColName", "RowOrdinal", "TextField"})
+
+#: The parts of a schema that hold a formula, compared undecorated (see
+#: :func:`formula_comparable`).
+_FORMULA_NAMES = frozenset({"formula", "validationformula"})
+
+#: SharePoint rewrites a formula on write (it dropped the brackets around a column
+#: reference: ``=IF([Title]="",TRUE,FALSE)`` was stored as ``=IF(Title="",TRUE,FALSE)``),
+#: so a formula compared with its read-back has to drop the decoration first.
+_FORMULA_NOISE = re.compile(r"[\s\[\]]")
+
+
+def formula_comparable(value: str) -> str:
+    """A formula as its own read-back spells it: without brackets or whitespace."""
+    return _FORMULA_NOISE.sub("", value)
+
+
+def _comparable_part(name: str, value: str) -> str:
+    """A schema attribute in the form its own read-back takes."""
+    return formula_comparable(value) if name.lower() in _FORMULA_NAMES else value
 
 
 class FieldSchema:
@@ -66,6 +86,47 @@ class FieldSchema:
         except ElementTree.ParseError as exc:
             raise ValueError(f"SchemaXml is not well-formed XML ({exc})") from exc
         return cls(root)
+
+    @classmethod
+    def comparable(cls, schema_xml: Optional[str], *, ignore: Iterable[str] = ()) -> dict[str, str | tuple[str, ...]]:
+        """A schema reduced to the parts a faithful copy reproduces, keyed by name.
+
+        Attributes travel as ``"attribute <name>"`` and the value-bearing children as
+        ``"choices"``, ``"field references"``, ``"formula"``, ... -- a formula compared as
+        :func:`formula_comparable` spells it, everything else as its own text.
+
+        Args:
+            schema_xml: The ``SchemaXml`` to read.
+            ignore: Attributes a caller expects a copy to differ on: the container the
+                column lives in, and what the service assigns when it stores one.
+
+        Returns:
+            The comparison, or an empty mapping when there is no readable schema -- so a
+            column whose schema cannot be parsed is never reported as a difference.
+        """
+        try:
+            schema = cls.parse(schema_xml)
+        except ValueError:
+            return {}
+        if schema is None:
+            return {}
+        comparable: dict[str, str | tuple[str, ...]] = {
+            f"attribute {name}": _comparable_part(name, value)
+            for name, value in sorted(schema.attributes.items())
+            if name not in ignore
+        }
+        for name in schema.child_names:
+            tag = name.upper()
+            text = schema.child_text(name) or ""
+            if tag == "CHOICES":
+                comparable["choices"] = schema.choices
+            elif tag == "FIELDREFS":
+                comparable["field references"] = schema.field_reference_names
+            elif tag.lower() in _FORMULA_NAMES:
+                comparable[tag.lower()] = formula_comparable(text)
+            else:
+                comparable[tag.lower()] = text.strip()
+        return comparable
 
     @property
     def type_name(self) -> Optional[str]:

@@ -51,6 +51,7 @@ from office365.security.labels.retention.collection import RetentionLabelCollect
 from office365.security.triggertypes.collection import RetentionEventTypeCollection
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.fields.field import Field
+from office365.sharepoint.fields.schema import FieldSchema, formula_comparable
 from office365.sharepoint.files.system_object_type import FileSystemObjectType
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.lists.list import List
@@ -438,6 +439,60 @@ def test_a_derived_content_type_is_not_a_base_one() -> None:
     assert not is_custom_content_type_id("0x0101")  # Document
     assert not is_custom_content_type_id(None)
     assert is_custom_content_type_id("0x0101009D1CB255DA76424F860D91F20E6C4118")  # Site Page
+
+
+# --- what a column's schema says ------------------------------------------------------
+
+_CHOICE_SCHEMA = (
+    '<Field Name="Status" Type="Choice"><CHOICES><CHOICE>Draft</CHOICE><CHOICE>Done</CHOICE>'
+    "</CHOICES><Default>Draft</Default></Field>"
+)
+
+
+def test_a_formula_is_compared_undecorated() -> None:
+    """SharePoint stores a formula without the brackets and spaces it was written with, so a
+    column compared with its own read-back has to drop them first -- both spellings agree."""
+    written = (
+        '<Field Name="Due" Type="Calculated" Formula="=IF([Title]=&quot;&quot;,TRUE,FALSE)" '
+        'ValidationFormula="=IF([Title]=&quot;&quot;,1,0)">'
+        "<Formula>=IF([Title]=&quot;&quot;,TRUE,FALSE)</Formula></Field>"
+    )
+    stored = (
+        '<Field Name="Due" Type="Calculated" Formula="=IF(Title=&quot;&quot;,TRUE,FALSE)" '
+        'ValidationFormula="=IF(Title=&quot;&quot;,1,0)">'
+        "<Formula>=IF(Title=&quot;&quot;,TRUE,FALSE)</Formula></Field>"
+    )
+    assert FieldSchema.comparable(written) == FieldSchema.comparable(stored)
+    assert formula_comparable('=IF([Title] = "",TRUE,FALSE)') == '=IF(Title="",TRUE,FALSE)'
+
+
+def test_a_choice_list_is_compared_as_its_options() -> None:
+    """An option list is compared as the options it lists, not as the markup around them."""
+    comparable = FieldSchema.comparable(_CHOICE_SCHEMA)
+    assert comparable["choices"] == ("Draft", "Done")
+    assert comparable["default"] == "Draft"
+    assert comparable["attribute Type"] == "Choice"
+
+
+def test_an_attribute_a_copy_may_change_is_ignored() -> None:
+    """Which attributes a copy legitimately differs on is the caller's verdict, so it is a
+    parameter: the library names the families, the migration decides that they may differ."""
+    schema = '<Field ID="{1}" ColName="nvarchar1" Name="Due" Type="Text" MaxLength="255"/>'
+    ignored = {"ID", "ColName"}
+    assert set(FieldSchema.comparable(schema, ignore=ignored)) == {
+        "attribute Name",
+        "attribute Type",
+        "attribute MaxLength",
+    }
+    assert "attribute ID" in FieldSchema.comparable(schema)  # nothing ignored, nothing dropped
+
+
+def test_a_schema_that_cannot_be_read_is_no_difference() -> None:
+    """An empty or unparsable schema answers nothing to compare, so an unreadable column is
+    never reported as one that differs."""
+    assert FieldSchema.comparable(None) == {}
+    assert FieldSchema.comparable("") == {}
+    assert FieldSchema.comparable('<Field Name="x"') == {}
 
 
 # --- the same questions, asked of every model at once ---------------------------------
