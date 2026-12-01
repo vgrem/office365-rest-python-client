@@ -565,36 +565,20 @@ def provision_list_structure(
 ) -> List[str]:
     """Recreate a captured list structure on ``sp_list`` (idempotent).
 
-    Ensures the captured user columns exist (creating missing ones from their
-    ``SchemaXml``), the custom content types exist (with their field links), and
-    the views exist. Existing structure is left intact with ``on_conflict="skip"``
-    (default); ``"update"`` reconciles content type metadata and view settings
-    where supported.
+    Ensures the captured user columns exist, the custom content types exist with their
+    field links, the views exist, and the container settings are applied. Existing
+    structure is left intact with ``on_conflict="skip"`` (default); ``"update"``
+    reconciles content type metadata and view settings where supported.
 
-    The captured container settings (versioning, content approval, attachments,
-    item-level read/write policy, list validation, and on libraries minor versions
-    and required check-out) are applied as well, one ``MERGE`` per setting so a
-    single rejected setting is reported instead of failing the list. Only settings
-    that differ from the target's own values are written, so a list created from the
-    same template (and a re-run) writes nothing. They are applied regardless of
-    ``on_conflict`` because the snapshot *is* the wanted policy and the item copy
-    depends on it: an item's approval status is only stored on a list that has
-    content approval enabled. Settings the target list type does not support come
-    back as warnings.
+    The steps below run in the order the service makes possible, not in the order the
+    snapshot lists its parts: a field link cannot be added to a content type the server
+    does not have yet, and a view is only recreated with the columns the target list
+    actually carries. Each step reports what it could not apply as a warning instead of
+    failing the list.
 
-    Unlike the deferred ``ensure_*`` primitives this executes the requests, so it
-    can be called right after creating/resolving the target list and before
-    content is copied. Run it again and it is a no-op.
-
-    Field links are reconciled best-effort: SharePoint Online rejects adding a
-    field link for a column that is not already inherited or auto-linked to the
-    content type (``Column '<name>' does not exist``). Such columns cannot be
-    attached over REST, so they are skipped and returned as warnings rather than
-    failing the whole provisioning.
-
-    A view is recreated with the captured columns the target list actually has; a
-    column its type cannot hold (a plain list's ``LinkTitle`` on a document
-    library) is dropped and reported rather than failing the replay.
+    Unlike the deferred ``ensure_*`` primitives this executes the requests, so it can be
+    called right after creating/resolving the target list and before content is copied.
+    Run it again and it is a no-op.
 
     Args:
         sp_list: The target SharePoint list (its container must already exist).
@@ -621,54 +605,105 @@ def provision_list_structure(
 
     warnings: List[str] = []
 
+    # Settings first, because the item copy depends on them: an item's approval status is
+    # only stored on a list that has content approval enabled. The validation pair comes
+    # last instead, once the columns its formula may name exist.
     _apply_list_settings(sp_list, structure, warnings, validation=False)
 
     if structure.content_types_enabled:
         sp_list.ensure_content_types_enabled()
 
-    taxonomy_definitions: List[FieldDefinition] = []
+    _provision_columns(sp_list, structure, list_id_map, warnings)
+    created = _provision_content_types(sp_list, structure, on_conflict)
+    warnings.extend(_link_content_types(sp_list, structure, created, content_type_map))
+    _provision_views(sp_list, structure, warnings, on_conflict)
+
+    _apply_list_settings(sp_list, structure, warnings, validation=True)
+
+    sp_list.execute_query()
+    _apply_formatting(sp_list, structure, warnings)
+    return warnings
+
+
+def _provision_columns(
+    sp_list: SPList, structure: ListStructure, list_id_map: Dict[str, str] | None, warnings: List[str]
+) -> None:
+    """Queue a create for each captured column, managed metadata last."""
+    taxonomy: List[FieldDefinition] = []
     for definition in structure.fields:
         if not definition.schema_xml:
             continue
         if definition.is_taxonomy:
-            taxonomy_definitions.append(definition)
-            continue
-        if definition.is_external_data:
-            # An external-data column is a *reference* into a BDC model: replaying
-            # its schema would create a column that resolves nothing on the target,
-            # so it is reported instead (the list itself is reported as a handoff).
-            warning = (
-                f"column '{definition.internal_name}' was not recreated: it is bound to an "
-                "external (BCS) content type, which a client-side migration cannot provision"
-            )
-            logger.debug(warning)
-            warnings.append(warning)
-            continue
-        schema_xml, unresolved = rewrite_lookup_schema(definition.schema_xml, list_id_map)
-        if unresolved is not None:
-            warning = (
-                f"column '{definition.internal_name}' was not recreated: it is a lookup into "
-                f"list {{{unresolved}}}, which is not part of this migration"
-            )
-            logger.debug(warning)
-            warnings.append(warning)
-            continue
-        assert schema_xml is not None  # a skipped lookup always names its unresolved list id
-        sp_list.fields.ensure_xml(schema_xml, definition.internal_name)
+            taxonomy.append(definition)
+        else:
+            _queue_column(sp_list, definition, list_id_map, warnings)
+    if taxonomy:
+        _provision_taxonomy_columns(sp_list, taxonomy, warnings)
 
-    if taxonomy_definitions:
-        # Executes the queued scalar column creates, then loads the resulting fields
-        # so an already-present taxonomy column is not recreated (which would add a
-        # duplicate hidden note field and a second column with the same name).
-        existing = {field.internal_name for field in sp_list.fields.get().execute_query() if field.internal_name}
-        for definition in taxonomy_definitions:
-            if definition.internal_name in existing:
-                continue
-            _ensure_taxonomy_field(sp_list, definition, warnings)
-        sp_list.execute_query()
 
-    provisionable = [(item.name, item) for item in structure.content_types if item.name and item.is_custom]
-    for name, definition in provisionable:
+def _queue_column(
+    sp_list: SPList, definition: FieldDefinition, list_id_map: Dict[str, str] | None, warnings: List[str]
+) -> None:
+    """Queue a create for one captured column, or say why the target cannot carry it.
+
+    An external-data column is a *reference* into a BDC model: replaying its schema would
+    create a column that resolves nothing on the target, so it is reported here and the
+    list itself is reported as a handoff.
+    """
+    if definition.is_external_data:
+        _report_skipped_column(
+            warnings,
+            definition.internal_name,
+            "it is bound to an external (BCS) content type, which a client-side migration cannot provision",
+        )
+        return
+    schema_xml, unresolved = rewrite_lookup_schema(definition.schema_xml, list_id_map)
+    if unresolved is not None:
+        _report_skipped_column(
+            warnings,
+            definition.internal_name,
+            f"it is a lookup into list {{{unresolved}}}, which is not part of this migration",
+        )
+        return
+    assert schema_xml is not None  # a skipped lookup always names its unresolved list id
+    sp_list.fields.ensure_xml(schema_xml, definition.internal_name)
+
+
+def _provision_taxonomy_columns(sp_list: SPList, definitions: List[FieldDefinition], warnings: List[str]) -> None:
+    """Recreate managed-metadata columns, skipping the ones the list already carries.
+
+    They are not created from their schema like the rest (``TaxonomyField.create`` binds
+    the target web's own hidden taxonomy list), and they follow the scalar columns
+    because the read below is what executes those creates. The read is also what tells an
+    existing column from a missing one: recreating one adds a duplicate hidden note field
+    beside a second column of the same name.
+    """
+    existing = {field.internal_name for field in sp_list.fields.get().execute_query() if field.internal_name}
+    for definition in definitions:
+        if definition.internal_name in existing:
+            continue
+        _ensure_taxonomy_field(sp_list, definition, warnings)
+    sp_list.execute_query()
+
+
+def _report_skipped_column(warnings: List[str], internal_name: str, reason: str) -> None:
+    """Name the column and the reason in one line, for the log and for the caller."""
+    warning = f"column '{internal_name}' was not recreated: {reason}"
+    logger.debug(warning)
+    warnings.append(warning)
+
+
+def _provision_content_types(
+    sp_list: SPList, structure: ListStructure, on_conflict: str
+) -> "List[Tuple[str, ContentTypeDefinition]]":
+    """Queue a create for each captured custom content type, paired with its target name.
+
+    Only a custom content type is replayed: a built-in one belongs to the target web, and
+    copying its identifier would claim to be it. The name comes back with the definition
+    because that is the key its field links are looked up by once the server has it.
+    """
+    created = [(item.name, item) for item in structure.content_types if item.name and item.is_custom]
+    for name, definition in created:
         sp_list.content_types.ensure(
             name,
             definition.description,
@@ -676,45 +711,62 @@ def provision_list_structure(
             content_type_id=definition.string_id,
             on_conflict=on_conflict,
         )
+    return created
 
-    # Only captured user columns can be (re)linked. A content type's field links
-    # also name every built-in and SharePoint-owned column (``Title``,
-    # ``FileLeafRef``, framework columns, ...) which this module deliberately does
-    # not recreate — attempting to link one is a guaranteed server error, so they
-    # are left to the target list's own defaults.
+
+def _link_content_types(
+    sp_list: SPList,
+    structure: ListStructure,
+    created: "List[Tuple[str, ContentTypeDefinition]]",
+    content_type_map: Dict[str, str] | None,
+) -> List[str]:
+    """Link the captured columns to the content types the target list now has.
+
+    The read executes everything queued before it -- the field and content type creates --
+    and a link can only be attempted against a content type the server knows, so the read
+    is the step and not an optimisation. It is skipped when there is nothing to link and
+    no id map to fill.
+    """
+    if not created and content_type_map is None:
+        return []
+    loaded = {
+        content_type.name: content_type
+        for content_type in sp_list.content_types.get().execute_query()
+        if content_type.name
+    }
+    # Only captured user columns can be (re)linked. A content type's field links also name
+    # every built-in and SharePoint-owned column (Title, FileLeafRef, framework columns)
+    # which this module deliberately does not recreate: attempting to link one is a
+    # guaranteed server error, so they are left to the target list's own defaults.
     available = {definition.internal_name for definition in structure.fields if definition.internal_name}
-
-    if provisionable or content_type_map is not None:
-        # Executes the queued field/content-type creates, then loads the (now
-        # created) content types so their field links can be reconciled and item
-        # content-type ids can be rewritten.
-        loaded = {ct.name: ct for ct in sp_list.content_types.get().execute_query() if ct.name}
-        reconcile = [
+    warnings = _reconcile_field_links(
+        [
             (loaded[name], definition.field_internal_names)
-            for name, definition in provisionable
+            for name, definition in created
             if name in loaded and definition.field_internal_names
-        ]
-        warnings.extend(_reconcile_field_links(reconcile, available))
-        if content_type_map is not None:
-            content_type_map.update(ContentTypeMap.build(structure.content_types, loaded.values()).entries)
+        ],
+        available,
+    )
+    if content_type_map is not None:
+        content_type_map.update(ContentTypeMap.build(structure.content_types, loaded.values()).entries)
+    return warnings
 
-    view_columns = _existing_field_names(sp_list) if structure.views else set()
+
+def _provision_views(sp_list: SPList, structure: ListStructure, warnings: List[str], on_conflict: str) -> None:
+    """Recreate the captured views with the columns the target list actually has."""
+    if not structure.views:
+        return
+    columns = _existing_field_names(sp_list)
     for view in structure.views:
         sp_list.views.ensure_view(
             view.title,
-            fields=_view_fields(view, view_columns, warnings),
+            fields=_view_fields(view, columns, warnings),
             row_limit=view.row_limit,
             view_type=view.view_type,
             paged=view.paged,
             personal_view=view.personal_view,
             on_conflict=on_conflict,
         )
-
-    _apply_list_settings(sp_list, structure, warnings, validation=True)
-
-    sp_list.execute_query()
-    _apply_formatting(sp_list, structure, warnings)
-    return warnings
 
 
 def _existing_field_names(sp_list: SPList) -> Set[str]:
