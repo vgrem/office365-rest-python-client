@@ -41,6 +41,7 @@ from office365.migration.offline import offline_context
 from office365.migration.outlook.calendar_adapters import IcsExportTarget
 from office365.migration.outlook.fidelity import CALENDAR_EXPORT_DIMENSIONS
 from office365.migration.sharepoint import SharePointAssessmentOptions
+from office365.migration.sharepoint import structure as structure_module
 from office365.migration.sharepoint.assessor import _ITEM_SCAN_SELECT, _UNIQUE_ITEM_SCAN_SELECT
 from office365.migration.sharepoint.scanners import fields as field_scan
 from office365.migration.sharepoint.scanners import lookup as lookup_scan
@@ -53,7 +54,9 @@ from office365.runtime.persistence import atomic_write_json, read_json
 from office365.runtime.schema import TypeSchema
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.fields.field import Field
+from office365.sharepoint.fields.lookup import FieldLookup
 from office365.sharepoint.listitems.listitem import ListItem
+from office365.sharepoint.lists.list import List as SPList
 
 # --- what a portable export is --------------------------------------------------------
 
@@ -347,6 +350,74 @@ def test_a_read_only_column_is_flagged_from_the_column_not_from_its_schema():
 
     flagged = [issue.location.rsplit("/", 1)[-1] for issue in report.issues if "ReadOnly" in issue.message]
     assert flagged == ["ZzLocked"]
+
+
+# --- what a structure capture asks the model for -------------------------------------
+
+#: A member a capture reads through a method rather than a getter, and the wire name it is.
+_FIELD_METHOD_WIRE = {"schema_xml_for_copy": "SchemaXml"}
+
+#: A member read off the row (``field.properties["..."]``) rather than through a getter, so a
+#: walk over attribute reads cannot see it.
+_READ_FROM_THE_ROW = {"AllowMultipleValues"}
+
+#: The two captures of a column, and the variable each one names its column by: a list-scoped
+#: capture reads ``field``, a web-scoped one reads ``column``, and each selects its own names.
+_COLUMN_VARIABLES = ("field", "column")
+
+
+def _column_members_read(source: str) -> set[tuple[str, str]]:
+    """Every ``(variable, wire name)`` the structure module reads off a column."""
+    by_attr = TypeSchema.of(Field).by_attr
+    reads: set[tuple[str, str]] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
+            continue
+        if node.value.id not in _COLUMN_VARIABLES:
+            continue
+        wire = _FIELD_METHOD_WIRE.get(node.attr) or by_attr.get(node.attr)
+        if wire is not None:
+            reads.add((node.value.id, wire))
+    return reads
+
+
+def test_a_capture_asks_for_exactly_the_members_it_reads():
+    """Both directions: a read outside the select is a blind spot, a select never read is a cost."""
+    reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
+    selected = {
+        "field": set(structure_module._FIELD_SELECT),
+        "column": set(structure_module._WEB_FIELD_SELECT),
+    }
+
+    missed = [
+        f"{variable}.{wire} is read, so that capture's select must ask for it"
+        for variable, wire in sorted(reads)
+        if wire not in selected[variable]
+    ]
+    unread = [
+        f"{variable}'s select asks for {wire}, which nothing reads"
+        for variable, names in selected.items()
+        for wire in sorted(names - {wire for var, wire in reads if var == variable} - _READ_FROM_THE_ROW)
+    ]
+
+    assert missed + unread == []
+
+
+def test_the_column_names_a_capture_asks_for_are_the_model_s_own():
+    """A hand-written projection is only a *choice* while every name it holds is declared."""
+    declared = set(TypeSchema.of(Field).properties)
+    undeclared = (set(structure_module._FIELD_SELECT) | set(structure_module._WEB_FIELD_SELECT)) - declared
+    # ``SP.Field`` does not carry the flag -- ``SP.FieldLookup`` does -- so a capture of any
+    # column reads it off the row. Declaring it on ``Field`` would make this test say so.
+    assert undeclared == {"AllowMultipleValues"}
+    assert "AllowMultipleValues" in TypeSchema.of(FieldLookup).properties
+
+
+def test_the_list_settings_a_capture_asks_for_are_the_list_s_own():
+    declared = set(TypeSchema.of(SPList).properties)
+    assert set(structure_module._LIST_SETTING_ORDER) | set(structure_module._VALIDATION_SETTING_NAMES) <= declared
+    # A library-only setting is one of the settings, not a setting of its own.
+    assert structure_module._LIBRARY_SETTING_NAMES <= set(structure_module._LIST_SETTING_ORDER)
 
 
 # --- what a client is told about the work it is doing ---------------------------------

@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tupl
 
 from office365.migration.map import ContentTypeMap
 from office365.runtime.client_request_exception import ClientRequestException
-from office365.runtime.converters.scalars import normalize_guid, parse_enum
+from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
@@ -78,7 +78,6 @@ from office365.sharepoint.fields.schema import (
     FieldSchema,
     formula_comparable,
 )
-from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.lists.base_type import is_document_library
 from office365.sharepoint.permissions import SiteLevel, site_access
 
@@ -122,25 +121,24 @@ __all__ = [
 #: ``capture_structure.py`` writes and a bundle import reads back.
 STRUCTURE_SUFFIX = ".structure.json"
 
-#: Field properties requested per column. ``SchemaXml`` is explicit because it is
-#: the payload used to recreate the column on another list.
+#: Field properties requested per column, and nothing else: the four a capture *decides*
+#: on (a user column, not built-in/framework/hidden — :func:`_is_capturable_field`) and the
+#: five a snapshot *carries*. ``SchemaXml`` is the payload that recreates the column, so
+#: every other attribute of the column (type, required/indexed flags, group, description,
+#: formula, choices) is already in it; column formatting and the SPFx customizer pointer are
+#: not. ``AllowMultipleValues`` is the one name ``SP.Field`` does not declare (it is on
+#: ``SP.FieldLookup``) and the one classification the schema cannot answer — see
+#: :attr:`~office365.sharepoint.fields.field.Field.is_multi_valued`.
 _FIELD_SELECT = [
-    "Id",
     "InternalName",
-    "Title",
-    "FieldTypeKind",
+    "SchemaXml",
     "TypeAsString",
     "AllowMultipleValues",
-    "SchemaXml",
-    "Required",
-    "Hidden",
-    "ReadOnlyField",
-    "FromBaseType",
-    "CanBeDeleted",
-    "Group",
-    "Description",
     "CustomFormatter",
     "ClientSideComponentId",
+    "Hidden",
+    "FromBaseType",
+    "CanBeDeleted",
 ]
 
 #: List container settings captured with the structure, in the order they must be
@@ -208,30 +206,27 @@ def _setting_names(base_type: Optional[int]) -> List[str]:
 
 @dataclass
 class FieldDefinition:
-    """A single list column, ready to recreate via ``CreateFieldAsXml``."""
+    """A single list column, ready to recreate via ``CreateFieldAsXml``.
+
+    Six facts, three kinds of them: the name the column answers to, the schema that *is* the
+    column's definition, and the three things the schema does not hold — the type string and
+    the multi-valued flag a taxonomy column is classified by, and the formatting the target
+    has to be told separately. Everything else about a column (``Required``, ``Hidden``,
+    ``Group``, ``Description``, ``ReadOnlyField``, the choice list, the formula) is an
+    attribute of ``SchemaXml``, so storing it again here would be a second spelling of the
+    same document — and one that goes stale the moment the schema is rewritten.
+    """
 
     internal_name: str
-    title: Optional[str] = None
-    field_type_kind: Optional[FieldType] = None
+    schema_xml: Optional[str] = None
     type_as_string: Optional[str] = None
     allow_multiple_values: Optional[bool] = None
-    schema_xml: Optional[str] = None
-    required: Optional[bool] = None
-    hidden: Optional[bool] = None
-    read_only: Optional[bool] = None
-    from_base_type: Optional[bool] = None
-    can_be_deleted: Optional[bool] = None
-    group: Optional[str] = None
-    description: Optional[str] = None
     custom_formatter: Optional[str] = None
     client_side_component_id: Optional[str] = None
 
     def to_dict(self) -> JsonObject:
-        """The snapshot's JSON form: the kind travels as the number the service sent."""
-        data = asdict(self)
-        kind = self.field_type_kind
-        data["field_type_kind"] = kind.value if kind is not None else None
-        return data
+        """The snapshot's JSON form."""
+        return asdict(self)
 
     @classmethod
     def from_field(cls, field: Field) -> "FieldDefinition":
@@ -240,42 +235,26 @@ class FieldDefinition:
         The schema is taken as a *copy*: ``SchemaXml`` names the site that defined the
         column (``SourceID``) and the version it was written at, neither of which belongs
         to the column recreated on a target.
+
+        ``AllowMultipleValues`` is read off the row because ``SP.Field`` does not declare
+        it — ``SP.FieldLookup`` does, and a column of another type answers nothing.
         """
         return cls(
             internal_name=field.internal_name or "",
-            title=field.title,
-            field_type_kind=field.field_type_kind,
+            schema_xml=field.schema_xml_for_copy(),
             type_as_string=field.type_as_string,
             allow_multiple_values=field.properties.get("AllowMultipleValues"),
-            schema_xml=field.schema_xml_for_copy(),
-            required=field.required,
-            hidden=field.hidden,
-            read_only=field.read_only_field,
-            from_base_type=field.from_base_type,
-            can_be_deleted=field.can_be_deleted,
-            group=field.group,
-            description=field.description,
             custom_formatter=field.custom_formatter,
             client_side_component_id=field.client_side_component_id,
         )
 
     @classmethod
     def from_dict(cls, data: JsonObject) -> "FieldDefinition":
-        kind = data.get("field_type_kind")
         return cls(
             internal_name=data.get("internal_name", ""),
-            title=data.get("title"),
-            field_type_kind=parse_enum(FieldType, kind) if kind is not None else None,
+            schema_xml=data.get("schema_xml"),
             type_as_string=data.get("type_as_string"),
             allow_multiple_values=data.get("allow_multiple_values"),
-            schema_xml=data.get("schema_xml"),
-            required=data.get("required"),
-            hidden=data.get("hidden"),
-            read_only=data.get("read_only"),
-            from_base_type=data.get("from_base_type"),
-            can_be_deleted=data.get("can_be_deleted"),
-            group=data.get("group"),
-            description=data.get("description"),
             custom_formatter=data.get("custom_formatter"),
             client_side_component_id=data.get("client_side_component_id"),
         )
@@ -367,8 +346,7 @@ class ListStructure:
     def to_dict(self) -> JsonObject:
         """Return a JSON-friendly dict (nested dataclasses are expanded).
 
-        ``asdict`` expands the two definitions whose members are all JSON scalars; a column's
-        ``field_type_kind`` is a ``FieldType``, which has to travel as the number it names.
+        Every member of every definition is a JSON scalar, so ``asdict`` is the whole walk.
         """
         data = asdict(self)
         data["fields"] = [item.to_dict() for item in self.fields]
@@ -1136,7 +1114,7 @@ def _message(exc: ClientRequestException) -> str:
 # the list and lossy for the web. These helpers name the loss.
 
 #: Web field properties needed to tell a user-facing column from a system one.
-_WEB_FIELD_SELECT = ["InternalName", "Group", "Hidden", "FromBaseType", "CanBeDeleted", "Sealed"]
+_WEB_FIELD_SELECT = ["InternalName", "Hidden", "FromBaseType", "CanBeDeleted", "Sealed"]
 
 #: Web content type properties needed to compare presence (ids are not preserved).
 _WEB_CONTENT_TYPE_SELECT = ["Name", "Hidden"]
