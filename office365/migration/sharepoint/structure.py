@@ -61,8 +61,9 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tupl
 
 from office365.migration.map import ContentTypeMap
 from office365.runtime.client_request_exception import ClientRequestException
-from office365.runtime.converters.scalars import normalize_guid
+from office365.runtime.converters.scalars import normalize_guid, parse_enum
 from office365.runtime.paths.resource_path import ResourcePath
+from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.field import (
@@ -73,6 +74,7 @@ from office365.sharepoint.fields.field import (
     schema_property,
 )
 from office365.sharepoint.fields.schema import CONTAINER_ATTRIBUTES, SERVER_ASSIGNED_ATTRIBUTES, FieldSchema
+from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.lists.base_type import is_document_library
 from office365.sharepoint.permissions import SiteLevel, site_access
 
@@ -252,7 +254,7 @@ class FieldDefinition:
 
     internal_name: str
     title: Optional[str] = None
-    field_type_kind: Optional[int] = None
+    field_type_kind: Optional[FieldType] = None
     type_as_string: Optional[str] = None
     allow_multiple_values: Optional[bool] = None
     schema_xml: Optional[str] = None
@@ -267,14 +269,19 @@ class FieldDefinition:
     client_side_component_id: Optional[str] = None
 
     def to_dict(self) -> JsonObject:
-        return asdict(self)
+        """The snapshot's JSON form: the kind travels as the number the service sent."""
+        data = asdict(self)
+        kind = self.field_type_kind
+        data["field_type_kind"] = kind.value if kind is not None else None
+        return data
 
     @classmethod
     def from_dict(cls, data: JsonObject) -> "FieldDefinition":
+        kind = data.get("field_type_kind")
         return cls(
             internal_name=data.get("internal_name", ""),
             title=data.get("title"),
-            field_type_kind=data.get("field_type_kind"),
+            field_type_kind=parse_enum(FieldType, kind) if kind is not None else None,
             type_as_string=data.get("type_as_string"),
             allow_multiple_values=data.get("allow_multiple_values"),
             schema_xml=data.get("schema_xml"),
@@ -374,8 +381,14 @@ class ListStructure:
         return is_document_library(self.base_type)
 
     def to_dict(self) -> JsonObject:
-        """Return a JSON-friendly dict (nested dataclasses are expanded)."""
-        return asdict(self)
+        """Return a JSON-friendly dict (nested dataclasses are expanded).
+
+        ``asdict`` expands the two definitions whose members are all JSON scalars; a column's
+        ``field_type_kind`` is a ``FieldType``, which has to travel as the number it names.
+        """
+        data = asdict(self)
+        data["fields"] = [item.to_dict() for item in self.fields]
+        return data
 
     @classmethod
     def from_dict(cls, data: JsonObject) -> "ListStructure":
@@ -516,11 +529,6 @@ def _is_capturable_content_type(content_type: ContentType) -> bool:
     return bool(content_type.string_id) and not content_type.hidden
 
 
-#: Content types in this length range are base types (Item ``0x01``, Document
-#: ``0x0101``, ...); custom content types append a 32-hex-digit GUID.
-_MIN_CUSTOM_CONTENT_TYPE_ID_LENGTH = 20
-
-
 def rewrite_lookup_schema(
     schema_xml: Optional[str], list_id_map: Dict[str, str] | None
 ) -> tuple[Optional[str], Optional[str]]:
@@ -603,7 +611,7 @@ def _ensure_taxonomy_field(container: SPList | Web, definition: FieldDefinition,
 
 def _is_provisionable_content_type(definition: ContentTypeDefinition) -> bool:
     """Skip base content types — they already exist on any target list."""
-    return len(definition.string_id or "") >= _MIN_CUSTOM_CONTENT_TYPE_ID_LENGTH
+    return is_custom_content_type_id(definition.string_id)
 
 
 def _schema_for_copy(field: Field) -> Optional[str]:
@@ -611,21 +619,11 @@ def _schema_for_copy(field: Field) -> Optional[str]:
     return field.schema_xml_for_copy()
 
 
-def _field_kind_int(field: Field) -> Optional[int]:
-    # ``Field.field_type_kind`` is typed ``FieldType`` but a raw read leaves the
-    # JSON integer in the property bag, so accept either shape.
-    kind = field.field_type_kind
-    if kind is None:
-        return None
-    value = getattr(kind, "value", kind)
-    return value if isinstance(value, int) else None
-
-
 def _field_definition(field: Field) -> FieldDefinition:
     return FieldDefinition(
         internal_name=field.internal_name or "",
         title=field.title,
-        field_type_kind=_field_kind_int(field),
+        field_type_kind=field.field_type_kind,
         type_as_string=field.type_as_string,
         allow_multiple_values=field.properties.get("AllowMultipleValues"),
         schema_xml=_schema_for_copy(field),
@@ -636,21 +634,9 @@ def _field_definition(field: Field) -> FieldDefinition:
         can_be_deleted=field.can_be_deleted,
         group=field.group,
         description=field.description,
-        custom_formatter=field.properties.get("CustomFormatter"),
-        client_side_component_id=_component_id(field),
+        custom_formatter=field.custom_formatter,
+        client_side_component_id=field.client_side_component_id,
     )
-
-
-#: An "unset" ``ClientSideComponentId`` is the all-zero GUID, not an absent property.
-_EMPTY_GUID = "00000000-0000-0000-0000-000000000000"
-
-
-def _component_id(field: Field) -> Optional[str]:
-    """The SPFx field customizer registered on a column, if any."""
-    value = field.properties.get("ClientSideComponentId")
-    if not value or normalize_guid(value) == _EMPTY_GUID:
-        return None
-    return str(value)
 
 
 def _content_type_definition(

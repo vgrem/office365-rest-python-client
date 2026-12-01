@@ -22,6 +22,27 @@ if TYPE_CHECKING:
     )
 
 
+#: Where a content type ID stops being a base type: a site-defined type appends the
+#: 32 hex digits of the GUID it was created with to its parent's ID, so the two shortest
+#: base types (``0x01`` Item, ``0x0101`` Document, ``0x0102`` Folder) cannot reach it.
+CUSTOM_CONTENT_TYPE_ID_LENGTH = 20
+
+
+def is_custom_content_type_id(string_id: Optional[str]) -> bool:
+    """Whether a content type ID names a type derived from a base one.
+
+    A content type ID is hierarchical: a derived type's ID starts with its parent's
+    ([MS-WSSCAML] section 2.3.1.4) and appends the 32 hex digits of the GUID it was
+    created with, while the base prefixes every site ships are short (Item ``0x01``,
+    Document ``0x0101``, Folder ``0x0102``). The length is what tells them apart.
+
+    This answers *derived*, not *defined in this site* -- a type that ships with the
+    product can carry a GUID-bearing ID too (Site Page is one), so a replay reconciles a
+    derived type against the target instead of assuming either answer.
+    """
+    return len(string_id or "") >= CUSTOM_CONTENT_TYPE_ID_LENGTH
+
+
 @key("StringId")
 class ContentType(Entity):
     """
@@ -193,6 +214,14 @@ class ContentType(Entity):
     def string_id(self) -> Optional[str]:
         """A string representation of the value of the Id"""
         return self.properties.get("StringId", None)
+
+    @property
+    def is_custom(self) -> bool:
+        """Whether the type is derived from a base type rather than being one.
+
+        A base type already exists on any target, so a replay never recreates one.
+        """
+        return is_custom_content_type_id(self.string_id)
 
     @odata(name="Name")
     @property

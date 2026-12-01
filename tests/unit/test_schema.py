@@ -28,7 +28,7 @@ from office365.directory.permissions.identity import Identity
 from office365.entity import Entity
 from office365.entity_collection import EntityCollection
 from office365.graph_client import GraphClient
-from office365.migration.offline import offline_context
+from office365.migration.offline import offline_context, offline_sharepoint_context
 from office365.onedrive.driveitems.collection import DriveItemCollection
 from office365.outlook.calendar.events.event import Event
 from office365.outlook.mail.messages.message import Message
@@ -49,6 +49,8 @@ from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import odata
 from office365.security.labels.retention.collection import RetentionLabelCollection
 from office365.security.triggertypes.collection import RetentionEventTypeCollection
+from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
+from office365.sharepoint.fields.field import Field
 from office365.sharepoint.files.system_object_type import FileSystemObjectType
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.lists.list import List
@@ -413,6 +415,29 @@ def test_a_navigation_node_serializes_the_tree_it_holds():
     again = NavigationNode(offline_context()).hydrate(document)
     assert again.children[0].url == "/sites/x/Pages/c.aspx"
     assert again.is_visible is False
+
+
+# --- what a column answers about itself ----------------------------------------------
+
+
+def test_an_unset_customiser_is_no_customiser() -> None:
+    """SharePoint spells "no SPFx customiser" as the all-zero GUID rather than an absent
+    property, so a caller asking *which* one a column carries gets ``None``."""
+    field = Field(offline_sharepoint_context())
+    field.set_property("ClientSideComponentId", "{00000000-0000-0000-0000-000000000000}")
+    assert field.client_side_component_id is None
+    customiser = "a1b2c3d4-1111-2222-3333-444455556666"
+    field.set_property("ClientSideComponentId", customiser)
+    assert field.client_side_component_id == customiser
+
+
+def test_a_derived_content_type_is_not_a_base_one() -> None:
+    """A copy recreates the types derived from a base type and never the base type itself:
+    a derived ID is its parent's ID followed by the 32 hex digits of a GUID."""
+    assert not is_custom_content_type_id("0x01")  # Item
+    assert not is_custom_content_type_id("0x0101")  # Document
+    assert not is_custom_content_type_id(None)
+    assert is_custom_content_type_id("0x0101009D1CB255DA76424F860D91F20E6C4118")  # Site Page
 
 
 # --- the same questions, asked of every model at once ---------------------------------

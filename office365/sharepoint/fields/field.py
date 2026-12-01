@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Type, Union
 from typing_extensions import Self
 
 from office365.runtime.client_result import ClientResult
-from office365.runtime.converters.scalars import parse_enum
+from office365.runtime.converters.scalars import EMPTY_GUID, normalize_guid, parse_enum
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.runtime.schema import TypeSchema
@@ -183,6 +183,11 @@ class Field(Entity):
     def is_taxonomy(self) -> bool:
         """Whether the column is Managed Metadata (bound to a term set)."""
         return is_taxonomy_column(self.type_as_string, self.schema_xml)
+
+    @property
+    def is_external_data(self) -> bool:
+        """Whether the column reads its values from an external (BCS) source."""
+        return is_external_data_column(self.type_as_string, self.schema_xml)
 
     @property
     def is_lookup(self) -> bool:
@@ -391,7 +396,16 @@ class Field(Entity):
     @odata(name="ClientSideComponentId", beta=True)
     @property
     def client_side_component_id(self) -> Optional[str]:
-        return self.properties.get("ClientSideComponentId", None)
+        """The SPFx customiser registered on the column, if there is one.
+
+        An unset customiser is the all-zero GUID rather than an absent property, so the
+        column answers ``None`` for it: a caller asking *which* customiser a column
+        carries never has to know the service's spelling of *none*.
+        """
+        value = self.properties.get("ClientSideComponentId", None)
+        if not value or normalize_guid(value) == EMPTY_GUID:
+            return None
+        return str(value)
 
     @odata(name="ClientSideComponentProperties", beta=True)
     @property

@@ -209,6 +209,12 @@ def parse_decimal(value: object) -> Decimal | None:
         return None
 
 
+#: The GUID a service spells when it has none to report -- an unset SPFx customiser, an
+#: unassigned site group. A caller that tells "no id" from "a value" compares the
+#: normalized form to this, rather than re-spelling sixteen zeros and a hyphen layout.
+EMPTY_GUID = "00000000-0000-0000-0000-000000000000"
+
+
 def parse_uuid(value: object) -> UUID | None:
     """Parse a GUID into ``uuid.UUID``, or ``None`` when the value is not one."""
     if value is None or isinstance(value, UUID):

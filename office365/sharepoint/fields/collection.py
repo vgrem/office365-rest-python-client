@@ -345,7 +345,7 @@ class FieldCollection(EntityCollection[Field]):
         """
         return self._create_field(
             FieldUser,
-            FieldTypeKind=FieldType.User.value,
+            FieldTypeKind=FieldType.User,
             Title=title,
             Description=description,
             SelectionMode=selection_mode,
@@ -390,7 +390,7 @@ class FieldCollection(EntityCollection[Field]):
         """Adds a fields to the fields collection."""
         return self._create_field(
             Field.resolve_field_type(field_type_kind.value),
-            FieldTypeKind=field_type_kind.value,
+            FieldTypeKind=field_type_kind,
             **parameters,
         )
 
