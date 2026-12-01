@@ -19,6 +19,15 @@ class FieldLinkCollection(EntityCollection[FieldLink]):
     def __init__(self, context, resource_path=None):
         super().__init__(context, FieldLink, resource_path)
 
+    @property
+    def names(self) -> list[str]:
+        """The internal names of the links already loaded, in the order the server listed them.
+
+        A projection of what is here, not a query: reading the links is :meth:`get` and running
+        the request is the caller's ``execute_query()`` -- so this sends nothing.
+        """
+        return [name for link in self if (name := link.field_internal_name) is not None]
+
     @site_access(SiteLevel.MANAGE)
     def add(self, field: Union[str, Field]) -> FieldLink:
         """Add a field link with the specified link information to the collection.

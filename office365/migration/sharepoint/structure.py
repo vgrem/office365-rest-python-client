@@ -61,11 +61,9 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tupl
 from office365.migration.map import ContentTypeMap
 from office365.runtime.client_request_exception import ClientRequestException, refusal
 from office365.runtime.converters.scalars import normalize_guid
-from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
-from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
 from office365.sharepoint.fields.field import (
     LOOKUP_FIELD_TYPES,
     Field,
@@ -837,23 +835,16 @@ def _read_field_links(context: ClientContext, content_types: "List[ContentType]"
     """Read the links of several content types in one round-trip.
 
     Returns ``{id(content type): [linked column, ...]}``, or ``None`` for a content
-    type whose links could not be read. Fresh collections are used so a re-read
-    cannot append to an already loaded one.
+    type whose links could not be read. A content type builds a fresh collection per
+    access, so the read has to keep the handle it queued against.
     """
-    collections = {
-        id(content_type): FieldLinkCollection(context, ResourcePath("FieldLinks", content_type.resource_path))
-        for content_type in content_types
-    }
+    links = {id(content_type): content_type.field_links for content_type in content_types}
     with context.collect_batch_failures() as failures:
-        for links in collections.values():
-            links.get()
+        for collection in links.values():
+            collection.get()
         context.execute_batch()
     unreadable = {id(query.return_type) for query, _ in failures if query.return_type is not None}
-    result: Dict[int, Optional[List[str]]] = {}
-    for key, links in collections.items():
-        linked = [link.field_internal_name for link in links]
-        result[key] = None if key in unreadable else [name for name in linked if name is not None]
-    return result
+    return {key: None if key in unreadable else collection.names for key, collection in links.items()}
 
 
 def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", available: set[str]) -> List[str]:
