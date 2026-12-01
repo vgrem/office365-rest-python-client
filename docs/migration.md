@@ -900,6 +900,12 @@ columns, and a list's container settings are another face of `definition`. Renam
 in metadata therefore cannot silently drop it from a snapshot; the only hand-written name is
 `AllowMultipleValues`, which `SP.Field` does not declare (`SP.FieldLookup` does).
 
+Which of those columns a snapshot carries is not the migration's decision either: it is
+`Field.is_user_defined`, which reads the same four provenance flags in the library and
+answers "did a person add this column, or is the platform providing it". Both the list
+capture and the web-scope comparison ask it, so a target that already carries `Title`, a
+framework column injected by a feature, or a sealed one is not reported as missing structure.
+
 ### Provisioning list structure
 
 `provision_list_structure(sp_list, structure)` replays a snapshot onto a target

@@ -66,7 +66,6 @@ from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
-from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.field import (
     LOOKUP_FIELD_TYPES,
     Field,
@@ -125,12 +124,11 @@ STRUCTURE_SUFFIX = ".structure.json"
 
 #: Field properties requested per column, and nothing else: the two roles a column's members
 #: play — what it *is* (the ``definition`` facet) and where it came from (the ``provenance``
-#: facet, which is also what :func:`_is_capturable_field` decides on; the web-scope presence
-#: check reads ``Sealed`` from it as well, and a facet is asked for whole). Both roles are
-#: declared on the members themselves, so a raw name here cannot go stale. ``AllowMultipleValues``
-#: is the one name ``SP.Field`` does not declare (it is on ``SP.FieldLookup``) and the one
-#: classification the schema cannot answer — see
-#: :attr:`~office365.sharepoint.fields.field.Field.is_multi_valued`.
+#: facet, which is also what :attr:`~office365.sharepoint.fields.field.Field.is_user_defined`
+#: decides on, here and at web scope alike). Both roles are declared on the members
+#: themselves, so a raw name here cannot go stale. ``AllowMultipleValues`` is the one name
+#: ``SP.Field`` does not declare (it is on ``SP.FieldLookup``) and the one classification the
+#: schema cannot answer — see :attr:`~office365.sharepoint.fields.field.Field.is_multi_valued`.
 _FIELD_SELECT = [
     *TypeSchema.of(Field).columns_of_facet(DEFINITION),
     *TypeSchema.of(Field).columns_of_facet(PROVENANCE),
@@ -255,6 +253,16 @@ class FieldDefinition:
             client_side_component_id=data.get("client_side_component_id"),
         )
 
+    @property
+    def is_external_data(self) -> bool:
+        """Whether the column reads its values from an external (BCS) source."""
+        return is_external_data_column(self.type_as_string, self.schema_xml)
+
+    @property
+    def is_taxonomy(self) -> bool:
+        """Whether the column is Managed Metadata (bound to a term set)."""
+        return is_taxonomy_column(self.type_as_string, self.schema_xml)
+
 
 @dataclass
 class ContentTypeDefinition:
@@ -284,6 +292,45 @@ class ContentTypeDefinition:
             read_only=data.get("read_only"),
             field_internal_names=list(data.get("field_internal_names") or []),
         )
+
+    @classmethod
+    def from_content_type(
+        cls, content_type: "ContentType", links: Iterable["FieldLink"], replayable: Optional[set[str]] = None
+    ) -> "ContentTypeDefinition":
+        """The definition of a live content type, with the links this migration can replay.
+
+        ``replayable`` is the set of internal names the snapshot can recreate on another list.
+        A link naming anything else (a built-in column, a server-provisioned framework column
+        such as ``MediaServiceMetadata``) is dropped: the column is not provisioned either, so
+        keeping the link would make every provisioned library report a field link it was never
+        going to have.
+        """
+        names = [name for name in (link.field_internal_name for link in links) if name]
+        if replayable is not None:
+            dropped = [name for name in names if name not in replayable]
+            if dropped:
+                logger.debug(
+                    "content type %r: %d field link(s) name a column the migration cannot recreate: %s",
+                    content_type.name,
+                    len(dropped),
+                    ", ".join(sorted(dropped)),
+                )
+            names = [name for name in names if name in replayable]
+        return cls(
+            string_id=content_type.string_id or "",
+            name=content_type.name,
+            group=content_type.group,
+            description=content_type.description,
+            hidden=content_type.hidden,
+            sealed=content_type.sealed,
+            read_only=content_type.read_only,
+            field_internal_names=names,
+        )
+
+    @property
+    def is_custom(self) -> bool:
+        """Whether the definition is site-defined rather than one SharePoint ships."""
+        return is_custom_content_type_id(self.string_id)
 
 
 @dataclass
@@ -317,6 +364,22 @@ class ViewDefinition:
             view_query=data.get("view_query"),
             field_internal_names=list(data.get("field_internal_names") or []),
             custom_formatter=data.get("custom_formatter"),
+        )
+
+    @classmethod
+    def from_view(cls, view: "View", field_names: Iterable[str]) -> "ViewDefinition":
+        """The definition of a live view, given its column names in display order."""
+        return cls(
+            title=view.title or "",
+            view_type=view.view_type,
+            row_limit=view.row_limit,
+            paged=view.paged,
+            hidden=view.hidden,
+            default_view=view.default_view,
+            personal_view=view.personal_view,
+            view_query=view.view_query,
+            field_internal_names=[name for name in field_names if name],
+            custom_formatter=view.custom_formatter,
         )
 
 
@@ -446,40 +509,22 @@ def capture_list_structure(sp_list: SPList) -> ListStructure:
     )
 
     loaded_fields = sp_list.fields.select(list(_FIELD_SELECT)).get().execute_query()
-    structure.fields = [FieldDefinition.from_field(field) for field in loaded_fields if _is_capturable_field(field)]
+    structure.fields = [FieldDefinition.from_field(field) for field in loaded_fields if field.is_user_defined]
     replayable = {field.internal_name for field in structure.fields if field.internal_name}
 
     for content_type in sp_list.content_types.get().execute_query():
         if not _is_capturable_content_type(content_type):
             continue
         links = content_type.field_links.get().execute_query()
-        structure.content_types.append(_content_type_definition(content_type, links, replayable))
+        structure.content_types.append(ContentTypeDefinition.from_content_type(content_type, links, replayable))
 
     for view in sp_list.views.get().execute_query():
         if view.hidden or view.personal_view:
             continue
         field_names = list(view.view_fields.get().execute_query())
-        structure.views.append(_view_definition(view, field_names))
+        structure.views.append(ViewDefinition.from_view(view, field_names))
 
     return structure
-
-
-def _is_capturable_field(field: Field) -> bool:
-    """Only recreatable user columns — not built-in, framework, or hidden fields.
-
-    Built-in/system fields are already present on any target list, and framework
-    columns injected by SharePoint features (shortcuts, media, sensitivity
-    labels, ...) cannot be recreated meaningfully. A list-scoped, deletable,
-    visible column is what a user actually added.
-    """
-    name = field.internal_name
-    if not name or name in SYSTEM_FIELD_NAMES:
-        return False
-    if field.from_base_type is True:
-        return False
-    if field.can_be_deleted is False:
-        return False
-    return field.hidden is not True
 
 
 def _is_capturable_content_type(content_type: ContentType) -> bool:
@@ -519,18 +564,6 @@ def rewrite_lookup_schema(
     return schema.with_list(target).to_xml(), None
 
 
-#: A column bound to an external (BCS) content type. ``FieldType`` carries no member for
-#: the spelling, so the shared predicate reads the type string and the schema.
-def _is_external_data_definition(definition: FieldDefinition) -> bool:
-    """Whether a captured column reads its values from an external (BCS) source."""
-    return is_external_data_column(definition.type_as_string, definition.schema_xml)
-
-
-def _is_taxonomy_definition(definition: FieldDefinition) -> bool:
-    """Whether a captured column is a managed-metadata (taxonomy) column."""
-    return is_taxonomy_column(definition.type_as_string, definition.schema_xml)
-
-
 def _ensure_taxonomy_field(container: SPList | Web, definition: FieldDefinition, warnings: List[str]) -> Optional[Field]:
     """Recreate a managed-metadata column bound to the same term set on the target.
 
@@ -565,60 +598,6 @@ def _ensure_taxonomy_field(container: SPList | Web, definition: FieldDefinition,
         logger.debug(warning)
         warnings.append(warning)
         return None
-
-
-def _is_provisionable_content_type(definition: ContentTypeDefinition) -> bool:
-    """Skip base content types — they already exist on any target list."""
-    return is_custom_content_type_id(definition.string_id)
-
-
-def _content_type_definition(
-    content_type: ContentType, links: Iterable[FieldLink], replayable: Optional[set] = None
-) -> ContentTypeDefinition:
-    """A content type snapshot, with the links this migration can replay.
-
-    ``replayable`` is the set of internal names the snapshot can recreate on another
-    list. A link naming anything else (a built-in column, a server-provisioned
-    framework column such as ``MediaServiceMetadata``) is dropped: the column is not
-    provisioned either, so keeping the link would make every provisioned library
-    report a field link it was never going to have.
-    """
-    names = [name for name in (link.field_internal_name for link in links) if name]
-    if replayable is not None:
-        dropped = [name for name in names if name not in replayable]
-        if dropped:
-            logger.debug(
-                "content type %r: %d field link(s) name a column the migration cannot recreate: %s",
-                content_type.name,
-                len(dropped),
-                ", ".join(sorted(dropped)),
-            )
-        names = [name for name in names if name in replayable]
-    return ContentTypeDefinition(
-        string_id=content_type.string_id or "",
-        name=content_type.name,
-        group=content_type.group,
-        description=content_type.description,
-        hidden=content_type.hidden,
-        sealed=content_type.sealed,
-        read_only=content_type.read_only,
-        field_internal_names=names,
-    )
-
-
-def _view_definition(view: View, field_names: Iterable[str]) -> ViewDefinition:
-    return ViewDefinition(
-        title=view.title or "",
-        view_type=view.view_type,
-        row_limit=view.row_limit,
-        paged=view.paged,
-        hidden=view.hidden,
-        default_view=view.default_view,
-        personal_view=view.personal_view,
-        view_query=view.view_query,
-        field_internal_names=[name for name in field_names if name],
-        custom_formatter=view.properties.get("CustomFormatter"),
-    )
 
 
 @site_access(SiteLevel.MANAGE)
@@ -697,10 +676,10 @@ def provision_list_structure(
     for definition in structure.fields:
         if not definition.schema_xml:
             continue
-        if _is_taxonomy_definition(definition):
+        if definition.is_taxonomy:
             taxonomy_definitions.append(definition)
             continue
-        if _is_external_data_definition(definition):
+        if definition.is_external_data:
             # An external-data column is a *reference* into a BDC model: replaying
             # its schema would create a column that resolves nothing on the target,
             # so it is reported instead (the list itself is reported as a handoff).
@@ -734,9 +713,7 @@ def provision_list_structure(
             _ensure_taxonomy_field(sp_list, definition, warnings)
         sp_list.execute_query()
 
-    provisionable = [
-        (item.name, item) for item in structure.content_types if item.name and _is_provisionable_content_type(item)
-    ]
+    provisionable = [(item.name, item) for item in structure.content_types if item.name and item.is_custom]
     for name, definition in provisionable:
         sp_list.content_types.ensure(
             name,
@@ -849,14 +826,14 @@ def _apply_formatting(sp_list: SPList, structure: ListStructure, warnings: List[
     written = False
     for name, formatter in column_formatters.items():
         field = sp_list.fields.get_by_internal_name_or_title(name).get().execute_query()
-        if field.properties.get("CustomFormatter") == formatter:
+        if field.custom_formatter == formatter:
             continue
         field.set_property("CustomFormatter", formatter)
         field.update()
         written = True
     for title, formatter in view_formatters.items():
         view = sp_list.views.get_by_title(title).get().execute_query()
-        if view.properties.get("CustomFormatter") == formatter:
+        if view.custom_formatter == formatter:
             continue
         view.set_property("CustomFormatter", formatter)
         view.update()
@@ -867,14 +844,14 @@ def _apply_formatting(sp_list: SPList, structure: ListStructure, warnings: List[
 
     # A sealed column accepts the MERGE and drops the value: read back, then report.
     current_fields = {
-        field.internal_name: field.properties.get("CustomFormatter")
+        field.internal_name: field.custom_formatter
         for field in sp_list.fields.select(["InternalName", "CustomFormatter"]).get().execute_query()
         if field.internal_name
     }
     for name, formatter in column_formatters.items():
         if name in current_fields and current_fields[name] != formatter:
             warnings.append(f"column '{name}' kept its own formatting: the target would not accept the formatter")
-    current_views = {view.title: view.properties.get("CustomFormatter") for view in sp_list.views.get().execute_query()}
+    current_views = {view.title: view.custom_formatter for view in sp_list.views.get().execute_query()}
     for title, formatter in view_formatters.items():
         if title in current_views and current_views[title] != formatter:
             warnings.append(f"view '{title}' kept its own formatting: the target would not accept the formatter")
@@ -939,7 +916,7 @@ def _write_settings_together(sp_list: SPList, title: str, settings: Dict[str, ob
         try:
             sp_list.context.execute_batch()
         except Exception as exc:  # noqa: BLE001 - the whole batch failed, nothing landed
-            logger.debug("list settings were not applied in one batch: %s", _rejection_reason(exc))
+            logger.debug("list settings were not applied in one batch: %s", _rejection(exc))
             return False
     return not failures
 
@@ -951,7 +928,7 @@ def _write_setting(sp_list: SPList, title: str, name: str, value: object, warnin
     try:
         handle.update().execute_query()
     except Exception as exc:  # noqa: BLE001 - any rejection is a fidelity note
-        warning = f"list setting '{name}' was not applied: {_rejection_reason(exc)}"
+        warning = f"list setting '{name}' was not applied: {_rejection(exc)}"
         logger.debug(warning)
         warnings.append(warning)
 
@@ -969,7 +946,7 @@ def _current_settings(sp_list: SPList, names: List[str]) -> Dict[str, object]:
     return {name: sp_list.properties.get(name) for name in names if sp_list.properties.get(name) is not None}
 
 
-def _rejection_reason(exc: Exception) -> str:
+def _rejection(exc: Exception) -> str:
     """The server's own wording for a rejected write, trimmed for a warning."""
     message = getattr(exc, "message", None) or str(exc)
     return message.strip()[:200]
@@ -1080,7 +1057,7 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
         missing = [name for name in linkable if name not in linked]
         for internal_name in missing:
             reason = refused.get((label, internal_name))
-            suffix = f": {_message(reason)}" if reason is not None else ""
+            suffix = f": {_rejection(reason)}" if reason is not None else ""
             warning = f"content type '{label}': column '{internal_name}' was not linked{suffix}"
             logger.debug(warning)
             warnings.append(warning)
@@ -1089,15 +1066,10 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
         try:
             content_type.field_links.reorder(linkable).execute_query()
         except ClientRequestException as exc:
-            warning = f"content type '{label}': field link order was not applied: {_message(exc)}"
+            warning = f"content type '{label}': field link order was not applied: {_rejection(exc)}"
             logger.debug(warning)
             warnings.append(warning)
     return warnings
-
-
-def _message(exc: ClientRequestException) -> str:
-    """Best-effort short description of a request failure."""
-    return getattr(exc, "message", None) or str(exc)
 
 
 # --- web scope ---------------------------------------------------------------
@@ -1109,7 +1081,9 @@ def _message(exc: ClientRequestException) -> str:
 # replays a source list's structure onto the target *list*, which is faithful for
 # the list and lossy for the web. These helpers name the loss.
 
-#: Web field properties needed to tell a user-facing column from a system one.
+#: Web field properties needed to tell a user-facing column from a system one: the verdict is
+#: :attr:`~office365.sharepoint.fields.field.Field.is_user_defined`, and its flags are the
+#: ``provenance`` facet.
 _WEB_FIELD_SELECT = list(TypeSchema.of(Field).columns_of_facet(PROVENANCE))
 
 #: Web content type properties needed to compare presence (ids are not preserved).
@@ -1141,25 +1115,10 @@ class WebScopeStructure:
         return {"columns": list(self.columns), "content_types": list(self.content_types)}
 
 
-def _is_web_scope_column(column: Field) -> bool:
-    """Whether a web field is a user-facing column rather than platform plumbing."""
-    name = column.internal_name
-    if not name or name in SYSTEM_FIELD_NAMES:
-        return False
-    if column.hidden is True or column.from_base_type is True or column.sealed is True:
-        return False
-    return column.can_be_deleted is not False
-
-
 def _web_scope_columns(web: Web) -> List[str]:
     """The user-facing column names registered on ``web`` (one projected GET)."""
     loaded = web.fields.select(_WEB_FIELD_SELECT).get().execute_query()
-    names: Set[str] = set()
-    for column in loaded:
-        name = column.internal_name
-        if name and _is_web_scope_column(column):
-            names.add(name)
-    return sorted(names)
+    return sorted(column.internal_name for column in loaded if column.is_user_defined and column.internal_name)
 
 
 def _web_scope_content_types(web: Web) -> List[str]:
@@ -1337,13 +1296,13 @@ def _provision_web_column(
         report.skipped.append(f"web column '{name}' was not recreated: its schema could not be read")
         return
     schema_xml: str = definition.schema_xml
-    if _is_external_data_definition(definition):
+    if definition.is_external_data:
         report.skipped.append(
             f"web column '{name}' was not recreated: it is bound to an external (BCS) content type, "
             "which a client-side migration cannot provision"
         )
         return
-    if _is_taxonomy_definition(definition):
+    if definition.is_taxonomy:
         notes: List[str] = []
         created = _ensure_taxonomy_field(target_web, definition, notes)
         if created is not None:

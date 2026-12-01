@@ -12,6 +12,7 @@ from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE, odata
 from office365.sharepoint.entity import Entity
+from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.limits import Limits, limit
@@ -227,6 +228,30 @@ class Field(Entity):
         array is rejected), so its schema ``Mult`` flag is deliberately not used.
         """
         return self.type_as_string in CHOICE_FIELD_TYPES and self.is_multi_valued
+
+    @property
+    def is_user_defined(self) -> bool:
+        """Whether a person added this column, rather than the platform providing it.
+
+        A list already carries its built-in columns, and a framework column injected by a
+        feature cannot be recreated meaningfully: a *hidden* or *sealed* one is owned by the
+        server, one that cannot be *deleted* is not the site's to recreate, and one that
+        *derives from a base type* is bound to the list template that gave it. What is left
+        is the column a person actually added -- which is what a structure capture has to
+        carry and what a web-scope comparison has to name.
+
+        The three flags are tri-state: a projection that did not ask for them answers
+        ``None``, and an unread flag does not disqualify the column.
+        """
+        name = self.internal_name
+        return bool(
+            name
+            and name not in SYSTEM_FIELD_NAMES
+            and self.from_base_type is not True
+            and self.can_be_deleted is not False
+            and self.hidden is not True
+            and self.sealed is not True
+        )
 
     @property
     def is_value_object(self) -> bool:

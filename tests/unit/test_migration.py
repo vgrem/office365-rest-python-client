@@ -359,7 +359,8 @@ def test_a_read_only_column_is_flagged_from_the_column_not_from_its_schema():
 _FIELD_METHOD_WIRE = {"schema_xml_for_copy": "SchemaXml"}
 
 #: A member read off the row (``field.properties["..."]``) rather than through a getter, so a
-#: walk over attribute reads cannot see it.
+#: walk over attribute reads cannot see it: ``AllowMultipleValues``, which ``SP.Field`` does
+#: not declare (``SP.FieldLookup`` does) and which a capture therefore asks for by name.
 _READ_FROM_THE_ROW = {"AllowMultipleValues"}
 
 #: The two captures of a column, and the variable each one names its column by: a list-scoped
@@ -399,16 +400,37 @@ def test_a_capture_reads_nothing_it_did_not_ask_for():
     assert missed == []
 
 
-def test_the_two_capture_facets_are_exactly_the_members_the_captures_read():
-    """The facets are a vocabulary, so a member one capture does not read is read by the other."""
-    schema = TypeSchema.of(Field)
-    faceted = set(schema.columns_of_facet(DEFINITION)) | set(schema.columns_of_facet(PROVENANCE))
+def test_which_columns_are_the_site_s_own_is_the_field_s_answer():
+    """A module that re-derived the verdict from the flags would be a second copy of it.
+
+    ``Field.is_user_defined`` answers "did a person add this column" from the same four
+    flags, in the library, for a list capture, a web-scope comparison, and anyone else who
+    asks. Reading them here again -- the shape this module had while each capture spelled
+    the rule for itself -- is what this pins against.
+    """
+    verdict_flags = {"CanBeDeleted", "FromBaseType", "Hidden", "Sealed"}
     reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
 
-    unread = faceted - {wire for _, wire in reads} - _READ_FROM_THE_ROW
-    unfaceted = {wire for _, wire in reads} - faceted
+    assert {wire for _, wire in reads} & verdict_flags == set()
+    # ... and the type can answer, because those flags are the ``provenance`` facet.
+    assert verdict_flags <= set(TypeSchema.of(Field).columns_of_facet(PROVENANCE))
 
-    assert (unread, unfaceted) == (set(), set())
+
+@pytest.mark.parametrize(
+    ("members", "carried"),
+    [
+        ({"InternalName": "Customer", "FromBaseType": False, "CanBeDeleted": True, "Hidden": False}, True),
+        ({"InternalName": "Title", "FromBaseType": True}, False),
+        ({"InternalName": "_ModerationStatus"}, False),
+        ({"InternalName": "MediaServiceMetadata", "Hidden": True}, False),
+        ({"InternalName": "Locked", "Sealed": True}, False),
+        # A projection that did not ask for the flags answers ``None`` for all of them: an
+        # unread flag is not a disqualifying one.
+        ({"InternalName": "Customer"}, True),
+    ],
+)
+def test_which_column_a_capture_carries(members, carried):
+    assert column(**members).is_user_defined is carried
 
 
 def test_a_capture_asks_for_declared_columns_only():
@@ -417,7 +439,7 @@ def test_a_capture_asks_for_declared_columns_only():
     faceted = set(schema.columns_of_facet(DEFINITION)) | set(schema.columns_of_facet(PROVENANCE))
     # ``SP.Field`` does not carry the flag -- ``SP.FieldLookup`` does -- so a capture of any
     # column reads it off the row. Declaring it on ``Field`` would make this test say so.
-    assert set(structure_module._FIELD_SELECT) - faceted == {"AllowMultipleValues"}
+    assert set(structure_module._FIELD_SELECT) - faceted == _READ_FROM_THE_ROW
     assert set(structure_module._WEB_FIELD_SELECT) <= faceted
     assert "AllowMultipleValues" in TypeSchema.of(FieldLookup).properties
 
