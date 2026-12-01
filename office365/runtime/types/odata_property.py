@@ -31,7 +31,18 @@ MODERATION = "moderation"
 #: asks the type rather than matching column names itself, and gets every address it
 #: declares in the order the class states them, which is absolute before site-scoped.
 LINK = "link"
-FACETS = frozenset({AUTHORSHIP, LINK, MODERATION, PERMISSIONS})
+#: What an object *is*, as opposed to what it is made of or what happened to it: a column's
+#: ``SchemaXml`` -- which holds the type, the flags, the choices and the formula -- and the
+#: three facts the schema does not hold (the type string, the table formatting and the SPFx
+#: customizer pointer). A structure capture selects the facet and replays it, so the columns
+#: that make up a portable definition are declared once, on the members that answer them.
+DEFINITION = "definition"
+#: Where a member came from, so that a caller can tell a user's column from platform
+#: plumbing: ``FromBaseType`` (the list template created it), ``Hidden``, ``CanBeDeleted``,
+#: ``Sealed``, and the internal name it answers to. A capture asks the facet before it
+#: agrees to carry or report something to another list.
+PROVENANCE = "provenance"
+FACETS = frozenset({AUTHORSHIP, DEFINITION, LINK, MODERATION, PERMISSIONS, PROVENANCE})
 
 
 def request_version(context: Any) -> Optional[str]:
@@ -201,7 +212,9 @@ class ODataPropertyMeta:
     beta: Optional[Union[bool, str]] = None
     #: The named group the member answers to, when a caller asks by role rather than by
     #: name. A facet is not a projection: it holds columns and navigations alike, and a
-    #: name plays one role (``TypeSchema.columns_of_facet``).
+    #: name plays one role (``TypeSchema.columns_of_facet``). The roles a type declares are
+    #: its vocabulary of questions -- an item's authorship, a column's definition -- so a
+    #: caller that has to ask one asks for the facet rather than listing wire names.
     facet: Optional[str] = None
     #: Whether the member *names* the object rather than describing it: ``Url`` is a
     #: web's address, ``ServerRelativeUrl`` the same address inside its site collection,

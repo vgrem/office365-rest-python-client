@@ -15,7 +15,7 @@ from office365.runtime.paths.service_operation import ServiceOperationPath
 from office365.runtime.queries.function import FunctionQuery
 from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.runtime.types.collections import GuidCollection
-from office365.runtime.types.odata_property import LINK, odata
+from office365.runtime.types.odata_property import DEFINITION, LINK, odata
 from office365.sharepoint.changes.collection import ChangeCollection
 from office365.sharepoint.changes.log_item_query import ChangeLogItemQuery
 from office365.sharepoint.changes.query import ChangeQuery
@@ -1730,7 +1730,7 @@ class List(SecurableObject):
         """
         return self.properties.get("EnableAssignToEmail", None)
 
-    @odata(name="EnableAttachments")
+    @odata(name="EnableAttachments", facet=DEFINITION)
     @property
     def enable_attachments(self) -> Optional[bool]:
         """Specifies whether list item attachments are enabled for the list"""
@@ -1746,13 +1746,13 @@ class List(SecurableObject):
     def enable_folder_creation(self, value: bool) -> None:
         self.set_property("EnableFolderCreation", value, True)
 
-    @odata(name="EnableMinorVersions")
+    @odata(name="EnableMinorVersions", facet=DEFINITION)
     @property
     def enable_minor_versions(self) -> Optional[bool]:
         """Specifies whether minor versions are enabled for the list."""
         return self.properties.get("EnableMinorVersions", None)
 
-    @odata(name="EnableModeration")
+    @odata(name="EnableModeration", facet=DEFINITION)
     @property
     def enable_moderation(self) -> Optional[bool]:
         """Specifies whether content approval is enabled for the list."""
@@ -1763,7 +1763,7 @@ class List(SecurableObject):
     def enable_request_sign_off(self) -> Optional[bool]:
         return self.properties.get("EnableRequestSignOff", None)
 
-    @odata(name="EnableVersioning")
+    @odata(name="EnableVersioning", facet=DEFINITION)
     @property
     def enable_versioning(self) -> Optional[bool]:
         """Specifies whether content approval is enabled for the list."""
@@ -1796,7 +1796,7 @@ class List(SecurableObject):
         """
         return self.properties.get("FileSavePostProcessingEnabled", None)
 
-    @odata(name="ForceCheckout")
+    @odata(name="ForceCheckout", facet=DEFINITION)
     @property
     def force_checkout(self) -> Optional[bool]:
         """Specifies whether check out is required when adding or editing documents in the list"""
@@ -2039,7 +2039,7 @@ class List(SecurableObject):
         """
         return self.properties.get("ListItemEntityTypeFullName", None)
 
-    @odata(name="MajorVersionLimit")
+    @odata(name="MajorVersionLimit", facet=DEFINITION)
     @property
     def major_version_limit(self) -> Optional[int]:
         """
@@ -2054,7 +2054,7 @@ class List(SecurableObject):
         """"""
         return self.properties.get("ListSchemaVersion", None)
 
-    @odata(name="MajorWithMinorVersionsLimit")
+    @odata(name="MajorWithMinorVersionsLimit", facet=DEFINITION)
     @property
     def major_with_minor_versions_limit(self) -> Optional[int]:
         """
@@ -2108,7 +2108,7 @@ class List(SecurableObject):
         """
         return self.properties.get("ParserDisabled", None)
 
-    @odata(name="ReadSecurity")
+    @odata(name="ReadSecurity", facet=DEFINITION)
     @property
     def read_security(self) -> Optional[int]:
         """Gets or sets the Read security setting for the list."""
@@ -2197,7 +2197,7 @@ class List(SecurableObject):
             UserResource(self.context, ResourcePath("TitleResource", self.resource_path)),
         )
 
-    @odata(name="ValidationFormula")
+    @odata(name="ValidationFormula", facet=DEFINITION)
     @property
     def validation_formula(self) -> Optional[str]:
         """Specifies the data validation criteria for a list item."""
@@ -2235,7 +2235,7 @@ class List(SecurableObject):
         """Gets the DocumentReadSecurity property"""
         return self.properties.get("DocumentReadSecurity", None)
 
-    @odata(name="DraftVersionVisibility")
+    @odata(name="DraftVersionVisibility", facet=DEFINITION)
     @property
     def draft_version_visibility(self) -> Optional[int]:
         """Gets the DraftVersionVisibility property"""
@@ -2369,13 +2369,13 @@ class List(SecurableObject):
         """Gets the TemplateTypeId property"""
         return self.properties.get("TemplateTypeId", None)
 
-    @odata(name="ValidationMessage")
+    @odata(name="ValidationMessage", facet=DEFINITION)
     @property
     def validation_message(self) -> Optional[str]:
         """Gets the ValidationMessage property"""
         return self.properties.get("ValidationMessage", None)
 
-    @odata(name="WriteSecurity")
+    @odata(name="WriteSecurity", facet=DEFINITION)
     @property
     def write_security(self) -> Optional[int]:
         """Gets the WriteSecurity property"""

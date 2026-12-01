@@ -890,6 +890,16 @@ with open("projects.structure.json", encoding="utf-8") as fh:
 
 A snapshot can be inspected, persisted, and later replayed.
 
+The columns the capture asks for are not listed in the migration module: `SP.Field` declares
+the members that say what a column *is* (the `definition` facet — `SchemaXml`, the type
+string, the table formatting and the SPFx customizer pointer) and the members that say where
+it came from (the `provenance` facet — its internal name, `Hidden`, `FromBaseType`,
+`CanBeDeleted`, `Sealed`), and the capture reads both with
+`TypeSchema.of(Field).columns_of_facet(...)`. The same two facets describe a web's site
+columns, and a list's container settings are another face of `definition`. Renaming a member
+in metadata therefore cannot silently drop it from a snapshot; the only hand-written name is
+`AllowMultipleValues`, which `SP.Field` does not declare (`SP.FieldLookup` does).
+
 ### Provisioning list structure
 
 `provision_list_structure(sp_list, structure)` replays a snapshot onto a target

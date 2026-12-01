@@ -52,6 +52,7 @@ from office365.runtime.imports import ImportCheckpoint
 from office365.runtime.limits import Limit
 from office365.runtime.persistence import atomic_write_json, read_json
 from office365.runtime.schema import TypeSchema
+from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.lookup import FieldLookup
@@ -381,8 +382,8 @@ def _column_members_read(source: str) -> set[tuple[str, str]]:
     return reads
 
 
-def test_a_capture_asks_for_exactly_the_members_it_reads():
-    """Both directions: a read outside the select is a blind spot, a select never read is a cost."""
+def test_a_capture_reads_nothing_it_did_not_ask_for():
+    """A read of a member outside the capture's select is a blind spot, not a lazy load."""
     reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
     selected = {
         "field": set(structure_module._FIELD_SELECT),
@@ -394,28 +395,39 @@ def test_a_capture_asks_for_exactly_the_members_it_reads():
         for variable, wire in sorted(reads)
         if wire not in selected[variable]
     ]
-    unread = [
-        f"{variable}'s select asks for {wire}, which nothing reads"
-        for variable, names in selected.items()
-        for wire in sorted(names - {wire for var, wire in reads if var == variable} - _READ_FROM_THE_ROW)
-    ]
 
-    assert missed + unread == []
+    assert missed == []
 
 
-def test_the_column_names_a_capture_asks_for_are_the_model_s_own():
-    """A hand-written projection is only a *choice* while every name it holds is declared."""
-    declared = set(TypeSchema.of(Field).properties)
-    undeclared = (set(structure_module._FIELD_SELECT) | set(structure_module._WEB_FIELD_SELECT)) - declared
+def test_the_two_capture_facets_are_exactly_the_members_the_captures_read():
+    """The facets are a vocabulary, so a member one capture does not read is read by the other."""
+    schema = TypeSchema.of(Field)
+    faceted = set(schema.columns_of_facet(DEFINITION)) | set(schema.columns_of_facet(PROVENANCE))
+    reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
+
+    unread = faceted - {wire for _, wire in reads} - _READ_FROM_THE_ROW
+    unfaceted = {wire for _, wire in reads} - faceted
+
+    assert (unread, unfaceted) == (set(), set())
+
+
+def test_a_capture_asks_for_declared_columns_only():
+    """A select is the model's own vocabulary, plus the one flag ``SP.Field`` does not declare."""
+    schema = TypeSchema.of(Field)
+    faceted = set(schema.columns_of_facet(DEFINITION)) | set(schema.columns_of_facet(PROVENANCE))
     # ``SP.Field`` does not carry the flag -- ``SP.FieldLookup`` does -- so a capture of any
     # column reads it off the row. Declaring it on ``Field`` would make this test say so.
-    assert undeclared == {"AllowMultipleValues"}
+    assert set(structure_module._FIELD_SELECT) - faceted == {"AllowMultipleValues"}
+    assert set(structure_module._WEB_FIELD_SELECT) <= faceted
     assert "AllowMultipleValues" in TypeSchema.of(FieldLookup).properties
 
 
-def test_the_list_settings_a_capture_asks_for_are_the_list_s_own():
-    declared = set(TypeSchema.of(SPList).properties)
-    assert set(structure_module._LIST_SETTING_ORDER) | set(structure_module._VALIDATION_SETTING_NAMES) <= declared
+def test_the_list_settings_a_capture_replays_are_the_ones_the_list_declares():
+    """Which settings make up a list's definition is the list's; in what order they go, policy."""
+    declarable_name = set(TypeSchema.of(SPList).columns_of_facet(DEFINITION))
+    replayed = set(structure_module._LIST_SETTING_ORDER) | set(structure_module._VALIDATION_SETTING_NAMES)
+
+    assert replayed == declarable_name
     # A library-only setting is one of the settings, not a setting of its own.
     assert structure_module._LIBRARY_SETTING_NAMES <= set(structure_module._LIST_SETTING_ORDER)
 

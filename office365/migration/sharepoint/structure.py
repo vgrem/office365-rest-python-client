@@ -62,11 +62,14 @@ from office365.migration.map import ContentTypeMap
 from office365.runtime.client_request_exception import ClientRequestException
 from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.paths.resource_path import ResourcePath
+from office365.runtime.schema import TypeSchema
+from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.field import (
     LOOKUP_FIELD_TYPES,
+    Field,
     is_external_data_column,
     is_multi_valued_column,
     is_taxonomy_column,
@@ -85,7 +88,6 @@ if TYPE_CHECKING:
     from office365.sharepoint.client_context import ClientContext
     from office365.sharepoint.contenttypes.content_type import ContentType
     from office365.sharepoint.contenttypes.fieldlinks.field_link import FieldLink
-    from office365.sharepoint.fields.field import Field
     from office365.sharepoint.lists.list import List as SPList
     from office365.sharepoint.views.view import View
     from office365.sharepoint.webs.web import Web
@@ -121,24 +123,18 @@ __all__ = [
 #: ``capture_structure.py`` writes and a bundle import reads back.
 STRUCTURE_SUFFIX = ".structure.json"
 
-#: Field properties requested per column, and nothing else: the four a capture *decides*
-#: on (a user column, not built-in/framework/hidden — :func:`_is_capturable_field`) and the
-#: five a snapshot *carries*. ``SchemaXml`` is the payload that recreates the column, so
-#: every other attribute of the column (type, required/indexed flags, group, description,
-#: formula, choices) is already in it; column formatting and the SPFx customizer pointer are
-#: not. ``AllowMultipleValues`` is the one name ``SP.Field`` does not declare (it is on
-#: ``SP.FieldLookup``) and the one classification the schema cannot answer — see
+#: Field properties requested per column, and nothing else: the two roles a column's members
+#: play — what it *is* (the ``definition`` facet) and where it came from (the ``provenance``
+#: facet, which is also what :func:`_is_capturable_field` decides on; the web-scope presence
+#: check reads ``Sealed`` from it as well, and a facet is asked for whole). Both roles are
+#: declared on the members themselves, so a raw name here cannot go stale. ``AllowMultipleValues``
+#: is the one name ``SP.Field`` does not declare (it is on ``SP.FieldLookup``) and the one
+#: classification the schema cannot answer — see
 #: :attr:`~office365.sharepoint.fields.field.Field.is_multi_valued`.
 _FIELD_SELECT = [
-    "InternalName",
-    "SchemaXml",
-    "TypeAsString",
+    *TypeSchema.of(Field).columns_of_facet(DEFINITION),
+    *TypeSchema.of(Field).columns_of_facet(PROVENANCE),
     "AllowMultipleValues",
-    "CustomFormatter",
-    "ClientSideComponentId",
-    "Hidden",
-    "FromBaseType",
-    "CanBeDeleted",
 ]
 
 #: List container settings captured with the structure, in the order they must be
@@ -1114,7 +1110,7 @@ def _message(exc: ClientRequestException) -> str:
 # the list and lossy for the web. These helpers name the loss.
 
 #: Web field properties needed to tell a user-facing column from a system one.
-_WEB_FIELD_SELECT = ["InternalName", "Hidden", "FromBaseType", "CanBeDeleted", "Sealed"]
+_WEB_FIELD_SELECT = list(TypeSchema.of(Field).columns_of_facet(PROVENANCE))
 
 #: Web content type properties needed to compare presence (ids are not preserved).
 _WEB_CONTENT_TYPE_SELECT = ["Name", "Hidden"]

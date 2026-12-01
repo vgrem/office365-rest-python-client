@@ -10,7 +10,7 @@ from office365.runtime.converters.scalars import EMPTY_GUID, normalize_guid, par
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.runtime.schema import TypeSchema
-from office365.runtime.types.odata_property import odata
+from office365.runtime.types.odata_property import DEFINITION, PROVENANCE, odata
 from office365.sharepoint.entity import Entity
 from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.fields.type import FieldType
@@ -323,7 +323,7 @@ class Field(Entity):
             UserResource(self.context, ResourcePath("DescriptionResource", self.resource_path)),
         )
 
-    @odata(name="SchemaXml")
+    @odata(name="SchemaXml", facet=DEFINITION)
     @property
     def schema_xml(self) -> Optional[str]:
         """
@@ -351,7 +351,7 @@ class Field(Entity):
             return None
         return schema.without_origin_attributes().to_xml()
 
-    @odata(name="TypeAsString")
+    @odata(name="TypeAsString", facet=DEFINITION)
     @property
     def type_as_string(self) -> Optional[str]:
         """Gets a value that specifies the type of the field"""
@@ -381,19 +381,19 @@ class Field(Entity):
         """Sets a value that specifies the field group."""
         self.set_property("Group", val)
 
-    @odata(name="InternalName", readonly=True)
+    @odata(name="InternalName", readonly=True, facet=PROVENANCE)
     @property
     def internal_name(self) -> Optional[str]:
         """Gets a value that specifies the field internal name."""
         return self.properties.get("InternalName", None)
 
-    @odata(name="CanBeDeleted", readonly=True)
+    @odata(name="CanBeDeleted", readonly=True, facet=PROVENANCE)
     @property
     def can_be_deleted(self) -> Optional[bool]:
         """Gets a value that specifies whether the field can be deleted"""
         return self.properties.get("CanBeDeleted", None)
 
-    @odata(name="ClientSideComponentId", beta=True)
+    @odata(name="ClientSideComponentId", beta=True, facet=DEFINITION)
     @property
     def client_side_component_id(self) -> Optional[str]:
         """The SPFx customiser registered on the column, if there is one.
@@ -433,7 +433,7 @@ class Field(Entity):
         """
         return self.properties.get("Filterable", None)
 
-    @odata(name="FromBaseType", readonly=True)
+    @odata(name="FromBaseType", readonly=True, facet=PROVENANCE)
     @property
     def from_base_type(self) -> Optional[bool]:
         """
@@ -450,7 +450,7 @@ class Field(Entity):
         """
         return self.properties.get("JSLink", None)
 
-    @odata(name="Hidden")
+    @odata(name="Hidden", facet=PROVENANCE)
     @property
     def hidden(self) -> Optional[bool]:
         """
@@ -566,7 +566,7 @@ class Field(Entity):
         """Gets the ClientValidationMessage property"""
         return self.properties.get("ClientValidationMessage", None)
 
-    @odata(name="CustomFormatter", beta=True)
+    @odata(name="CustomFormatter", beta=True, facet=DEFINITION)
     @property
     def custom_formatter(self) -> Optional[str]:
         """Gets the CustomFormatter property"""
@@ -626,7 +626,7 @@ class Field(Entity):
         """Gets the Scope property"""
         return self.properties.get("Scope", None)
 
-    @odata(name="Sealed")
+    @odata(name="Sealed", facet=PROVENANCE)
     @property
     def sealed(self) -> Optional[bool]:
         """Gets the Sealed property"""
