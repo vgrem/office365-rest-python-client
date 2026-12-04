@@ -21,9 +21,15 @@ store and user identities are tenant-wide.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
+
+if TYPE_CHECKING:
+    from office365.sharepoint.contenttypes.collection import ContentTypeCollection
+    from office365.sharepoint.contenttypes.content_type import ContentType
 
 __all__ = ["ContentTypeMap"]
+
+JsonObject = dict[str, Any]
 
 
 @dataclass
@@ -51,34 +57,35 @@ class ContentTypeMap:
         return {"entries": dict(self.entries)}
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "ContentTypeMap":
+    def from_dict(cls, data: JsonObject) -> "ContentTypeMap":
         """Rebuild a map from :meth:`to_dict` output."""
         return cls(entries=dict(data.get("entries") or {}))
 
     @classmethod
-    def build(cls, source: Iterable[Any], target: Iterable[Any]) -> "ContentTypeMap":
-        """Build the map from source and target content types, matched by name.
+    def build(cls, source: "Iterable[ContentType]", target: "ContentTypeCollection") -> "ContentTypeMap":
+        """The identifiers a recreated content type answers to on the target.
 
-        Both sequences may hold any objects exposing ``name`` and ``string_id``
-        (a captured
-        :class:`~office365.migration.sharepoint.structure.ContentTypeDefinition`
-        or a live ``ContentType``). Only identifiers that differ are stored.
+        A content type is matched by **name**, the only key that survives a REST
+        recreate: the server assigns a recreated list content type a fresh
+        ``StringId``. Both sides are the library's own objects -- a captured
+        :class:`~office365.sharepoint.contenttypes.content_type.ContentType` and
+        the target list's
+        :class:`~office365.sharepoint.contenttypes.collection.ContentTypeCollection`
+        -- so nothing is duck-typed here: the collection answers the lookup from the
+        content types it has already loaded (:attr:`ContentTypeCollection.ids_by_name`),
+        and the content type answers with its own name and identifier.
+
+        Only the identifiers that differ are recorded; a name the target does not expose
+        (or exposes under the same identifier) is left out, so :meth:`resolve` returns
+        the source identifier unchanged.
         """
-
-        def by_name(items: Iterable[Any]) -> Dict[str, str]:
-            result: Dict[str, str] = {}
-            for item in items:
-                name = getattr(item, "name", None)
-                string_id = getattr(item, "string_id", None)
-                if name and string_id and name not in result:
-                    result[name] = string_id
-            return result
-
-        source_by_name = by_name(source)
-        target_by_name = by_name(target)
-        entries = {
-            source_id: target_by_name[name]
-            for name, source_id in source_by_name.items()
-            if name in target_by_name and target_by_name[name] != source_id
-        }
+        target_ids = target.ids_by_name
+        entries: Dict[str, str] = {}
+        for content_type in source:
+            name, source_id = content_type.name, content_type.string_id
+            if not name or not source_id:
+                continue
+            target_id = target_ids.get(name)
+            if target_id is not None and target_id != source_id:
+                entries[source_id] = target_id
         return cls(entries)

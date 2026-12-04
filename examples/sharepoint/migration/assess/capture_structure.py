@@ -9,8 +9,8 @@ written to SharePoint.
     python capture_structure.py --list Projects
     python capture_structure.py --all --output ./structure
 
-Each snapshot round-trips through ``ListStructure.to_dict()`` /
-``ListStructure.from_dict(...)``. Reprovisioning a snapshot onto a target list is
+Each snapshot round-trips through ``ListDefinition.to_dict()`` /
+``ListDefinition.from_dict(...)``. Reprovisioning a snapshot onto a target list is
 a separate step (not implemented here).
 
 https://learn.microsoft.com/en-us/sharepoint/dev/apis/rest-api
@@ -23,7 +23,6 @@ import json
 import os
 import tempfile
 
-from office365.migration.sharepoint import capture_list_structure
 from office365.migration.sharepoint.resolvers import LIST_SCOPE_SELECT, is_migrated_as_items
 from office365.sharepoint.client_context import ClientContext
 from tests.settings import cert_path, cert_thumbprint, client_id, site_url, tenant
@@ -54,7 +53,7 @@ def main():
 
     os.makedirs(args.output, exist_ok=True)
     for sp_list in targets:
-        structure = capture_list_structure(sp_list)
+        structure = sp_list.definition()
         path = os.path.join(args.output, f"{_slug(structure.title or 'list')}.structure.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(structure.to_dict(), fh, indent=2)

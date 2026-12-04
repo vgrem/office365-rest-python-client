@@ -37,7 +37,8 @@ from office365.migration.base import MigrationItem, MigrationPhase
 from office365.migration.checkpoint import Checkpoint
 from office365.migration.fidelity import FidelityStatus, describe_fidelity
 from office365.migration.manifest import Manifest
-from office365.migration.offline import offline_context
+from office365.migration.map import ContentTypeMap
+from office365.migration.offline import offline_context, offline_sharepoint_context
 from office365.migration.outlook.calendar_adapters import IcsExportTarget
 from office365.migration.outlook.fidelity import CALENDAR_EXPORT_DIMENSIONS
 from office365.migration.sharepoint import SharePointAssessmentOptions
@@ -54,9 +55,18 @@ from office365.runtime.persistence import atomic_write_json, read_json
 from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.client_context import ClientContext
+from office365.sharepoint.contenttypes.collection import ContentTypeCollection
+from office365.sharepoint.contenttypes.content_type import ContentType
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.lookup import FieldLookup
 from office365.sharepoint.listitems.listitem import ListItem
+from office365.sharepoint.lists import list as list_module
+from office365.sharepoint.lists.definition import (
+    CAPTURE_COLUMNS,
+    ContentTypeDefinition,
+    ListDefinition,
+    ViewDefinition,
+)
 from office365.sharepoint.lists.list import (
     LIBRARY_ONLY_SETTINGS,
     SETTING_DEPENDS_ON,
@@ -64,6 +74,7 @@ from office365.sharepoint.lists.list import (
     VALIDATION_SETTINGS,
 )
 from office365.sharepoint.lists.list import List as SPList
+from office365.sharepoint.views.view import View
 
 # --- what a portable export is --------------------------------------------------------
 
@@ -369,13 +380,14 @@ _FIELD_METHOD_WIRE = {"schema_xml_for_copy": "SchemaXml"}
 #: not declare (``SP.FieldLookup`` does) and which a capture therefore asks for by name.
 _READ_FROM_THE_ROW = {"AllowMultipleValues"}
 
-#: The two captures of a column, and the variable each one names its column by: a list-scoped
-#: capture reads ``field``, a web-scoped one reads ``column``, and each selects its own names.
+#: The two captures of a column, the variable each one names its column by, and the module that
+#: owns it: a list's definition is read by the list itself, a web-scoped one by migration.
 _COLUMN_VARIABLES = ("field", "column")
+_COLUMN_READERS = {"field": list_module, "column": structure_module}
 
 
 def _column_members_read(source: str) -> set[tuple[str, str]]:
-    """Every ``(variable, wire name)`` the structure module reads off a column."""
+    """Every ``(variable, wire name)`` the given source reads off a column."""
     by_attr = TypeSchema.of(Field).by_attr
     reads: set[tuple[str, str]] = set()
     for node in ast.walk(ast.parse(source)):
@@ -389,17 +401,26 @@ def _column_members_read(source: str) -> set[tuple[str, str]]:
     return reads
 
 
+def _column_members_read_by_reader() -> set[tuple[str, str]]:
+    """Every column member the two captures read, each against the variable it reads it by."""
+    return {
+        read
+        for variable, module in _COLUMN_READERS.items()
+        for read in _column_members_read(pathlib.Path(module.__file__).read_text(encoding="utf-8"))
+        if read[0] == variable
+    }
+
+
 def test_a_capture_reads_nothing_it_did_not_ask_for():
     """A read of a member outside the capture's select is a blind spot, not a lazy load."""
-    reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
     selected = {
-        "field": set(structure_module._FIELD_SELECT),
+        "field": set(CAPTURE_COLUMNS),
         "column": set(structure_module._WEB_FIELD_SELECT),
     }
 
     missed = [
         f"{variable}.{wire} is read, so that capture's select must ask for it"
-        for variable, wire in sorted(reads)
+        for variable, wire in sorted(_column_members_read_by_reader())
         if wire not in selected[variable]
     ]
 
@@ -415,7 +436,7 @@ def test_which_columns_are_the_site_s_own_is_the_field_s_answer():
     the rule for itself -- is what this pins against.
     """
     verdict_flags = {"CanBeDeleted", "FromBaseType", "Hidden", "Sealed"}
-    reads = _column_members_read(pathlib.Path(structure_module.__file__).read_text(encoding="utf-8"))
+    reads = _column_members_read_by_reader()
 
     assert {wire for _, wire in reads} & verdict_flags == set()
     # ... and the type can answer, because those flags are the ``provenance`` facet.
@@ -445,7 +466,7 @@ def test_a_capture_asks_for_declared_columns_only():
     faceted = set(schema.columns_of_facet(DEFINITION)) | set(schema.columns_of_facet(PROVENANCE))
     # ``SP.Field`` does not carry the flag -- ``SP.FieldLookup`` does -- so a capture of any
     # column reads it off the row. Declaring it on ``Field`` would make this test say so.
-    assert set(structure_module._FIELD_SELECT) - faceted == _READ_FROM_THE_ROW
+    assert set(CAPTURE_COLUMNS) - faceted == _READ_FROM_THE_ROW
     assert set(structure_module._WEB_FIELD_SELECT) <= faceted
     assert "AllowMultipleValues" in TypeSchema.of(FieldLookup).properties
 
@@ -462,8 +483,99 @@ def test_the_list_settings_a_capture_replays_are_the_ones_the_list_declares():
         assert SETTING_ORDER.index(flag) < SETTING_ORDER.index(limit)
 
 
-# --- what a client is told about the work it is doing ---------------------------------
+# --- what a saved snapshot holds ------------------------------------------------------
 
+
+def _captured_snapshot() -> ListDefinition:
+    """One list's structure, built from the documents the service returns."""
+    context = offline_sharepoint_context()
+    return ListDefinition(
+        title="Docs",
+        base_template=101,
+        base_type=1,
+        description="a library",
+        content_types_enabled=True,
+        settings={"EnableVersioning": True},
+        fields=[
+            Field(context).hydrate(
+                {
+                    "InternalName": "Client",
+                    "TypeAsString": "Text",
+                    "SchemaXml": '<Field Type="Text" Name="Client"/>',
+                    "CanBeDeleted": True,
+                    "FromBaseType": False,
+                    "Hidden": False,
+                    "Sealed": False,
+                }
+            )
+        ],
+        content_types=[
+            ContentTypeDefinition(
+                content_type=ContentType(context).hydrate({"StringId": "0x0101AAA", "Name": "Contoso Doc"}),
+                field_internal_names=["Client"],
+            )
+        ],
+        views=[
+            ViewDefinition(
+                view=View(context).hydrate({"Title": "All Items", "ViewType": "HTML"}),
+                field_internal_names=["Client"],
+            )
+        ],
+    )
+
+
+def test_a_saved_snapshot_loads_back_as_the_same_structure(tmp_path):
+    """A definition *is* the service's document, so the file is the structure, not a copy of it."""
+    structure = _captured_snapshot()
+    path = tmp_path / "docs.structure.json"
+
+    structure_module.save_list_structure(structure, path)
+
+    loaded = structure_module.load_list_structure(path)
+    assert loaded.to_dict() == structure.to_dict()
+    # The one fact a model does not carry as a member keeps its order beside the document.
+    assert loaded.views[0].field_internal_names == ["Client"]
+    assert loaded.content_types[0].field_internal_names == ["Client"]
+
+
+def test_a_snapshot_an_older_reader_wrote_is_refused():
+    """Version 1 spelled its definitions by hand, so reading it as a document would lie."""
+    with pytest.raises(ValueError, match="version 1 stores"):
+        ListDefinition.from_dict({"version": 1, "fields": []}, offline_sharepoint_context())
+
+
+# --- what a recreated content type is addressed by ------------------------------------
+
+
+def test_only_a_content_type_the_target_renamed_is_mapped():
+    """Matched by name, because the server gives a recreated list content type a fresh id.
+
+    Both sides are the library's own objects: the capture answers with its name and
+    identifier, the target list's collection with the identifiers it has already loaded
+    (``ContentTypeCollection.ids_by_name``, a projection that sends nothing). A name the
+    target does not expose -- or exposes under the same identifier -- is not an entry, so
+    the item projection rewrites only what actually moved.
+    """
+    target = ContentTypeCollection(offline_context())
+    for name, string_id in [("Contoso Doc", "0x0101bbb"), ("Untouched", "0x0103")]:
+        target.add_child(target.create_typed_object({"Name": name, "StringId": string_id}))
+    source = [
+        ContentType(offline_context()).hydrate({"StringId": string_id, "Name": name})
+        for name, string_id in [
+            ("Contoso Doc", "0x0101AAA"),
+            ("Untouched", "0x0103"),
+            ("Only In The Source", "0x0102"),
+        ]
+    ]
+
+    content_type_map = ContentTypeMap.build(source, target)
+
+    assert content_type_map.entries == {"0x0101AAA": "0x0101bbb"}
+    # An unmapped identifier is its own answer, so applying the map twice is a no-op.
+    assert content_type_map.resolve("0x0103") == "0x0103"
+
+
+# --- what a client is told about the work it is doing ---------------------------------
 
 PRIORITY_HEADER = "x-ms-throttle-priority"
 

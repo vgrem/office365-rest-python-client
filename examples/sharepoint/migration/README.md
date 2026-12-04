@@ -257,9 +257,7 @@ another SharePoint library, hand the snapshot over — `configure()` replays it 
 REST before the job is submitted:
 
 ```python
-from office365.migration.sharepoint.structure import capture_list_structure
-
-target = SharePointPackageTarget(..., sp_list=target_library, structure=capture_list_structure(source_library))
+target = SharePointPackageTarget(..., sp_list=target_library, structure=source_library.definition())
 ```
 
 A task resolved by `resolve_task` already replays the source list's structure itself

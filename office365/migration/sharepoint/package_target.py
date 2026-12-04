@@ -18,7 +18,8 @@ from office365.migration.base import MigrationItem, PermissionEntry, Principal, 
 from office365.migration.package.builder import PackageBuilder
 from office365.migration.package.staging import create_staging
 from office365.migration.server_job import MigrationJobWait, MigrationServerJob
-from office365.migration.sharepoint.structure import ListStructure, provision_list_structure
+from office365.migration.sharepoint.structure import provision_list_structure
+from office365.sharepoint.lists.definition import ListDefinition
 
 if TYPE_CHECKING:
     from office365.migration.package.builder import Package
@@ -101,7 +102,7 @@ class SharePointPackageTarget(DataTarget):
         encryption_key: bytes | None = None,
         staging=None,
         sp_list: "SPList | None" = None,
-        structure: "ListStructure | None" = None,
+        structure: "ListDefinition | None" = None,
     ) -> None:
         self._site = site
         self._web_id = web_id

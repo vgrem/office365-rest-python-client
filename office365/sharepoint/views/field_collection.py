@@ -47,7 +47,10 @@ class ViewFieldCollection(Entity):
         return self.properties.get("Items", None)
 
     def set_property(self, name, value, persist_changes=False):
-        if name == "Items":
+        if name == "Items" and isinstance(value, dict):
+            # A string collection is wrapped by the verbose (v3) payload and sent bare by
+            # the minimal one; the reader unpacks a wrapped one into its positions, so the
+            # names are its values in the order the service listed them.
             value = list(value.values())
         super().set_property(name, value, persist_changes)
         return self

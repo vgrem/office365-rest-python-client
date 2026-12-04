@@ -4,8 +4,8 @@ Content verification (:func:`office365.migration.validators.verify`) confirms
 that items landed; it cannot confirm that the *container* was recreated, because
 it never looks at columns, content types or views. This module closes that gap:
 :func:`verify_list_structure` captures both lists' structures (read-only, via
-:func:`capture_list_structure`) and reports what the source has that the target
-does not.
+:meth:`List.definition <office365.sharepoint.lists.list.List.definition>`) and reports
+what the source has that the target does not.
 
 Only *missing* structure is reported — a freshly created target list is
 expected to carry additional built-in columns, content types and views, so
@@ -13,8 +13,8 @@ expected to carry additional built-in columns, content types and views, so
 (the REST API cannot attach a fresh column as a field link; see
 :func:`provision_list_structure`).
 
-The comparison is offline-testable: :func:`capture_list_structure` performs the
-reads, so this module never talks to the server itself.
+The comparison is offline-testable: the two definitions perform the reads, so this
+module never talks to the server itself.
 """
 
 from __future__ import annotations
@@ -22,13 +22,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from office365.migration.sharepoint.structure import (
-    SCHEMA_ATTRIBUTE_NOISE,
-    FieldDefinition,
-    ListStructure,
-    capture_list_structure,
-)
+from office365.migration.sharepoint.structure import SCHEMA_ATTRIBUTE_NOISE
+from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import FieldSchema
+from office365.sharepoint.lists.definition import ListDefinition
 from office365.sharepoint.lists.list import comparable_setting
 
 if TYPE_CHECKING:
@@ -37,7 +34,7 @@ if TYPE_CHECKING:
 __all__ = ["StructureReport", "compare_list_structures", "verify_list_structure"]
 
 
-def _column_mismatches(source: FieldDefinition, target: FieldDefinition) -> list[str]:
+def _column_mismatches(source: Field, target: Field) -> list[str]:
     """Attribute-level differences between a source column and its target twin.
 
     A column present on both lists can still differ in policy — a required flag
@@ -118,64 +115,68 @@ def verify_list_structure(source_list: SPList, target_list: SPList) -> Structure
         A :class:`StructureReport`; never raises on absent structure (it reports
         what is missing instead).
     """
-    source = capture_list_structure(source_list)
-    target = capture_list_structure(target_list)
+    source = source_list.definition()
+    target = target_list.definition()
     return compare_list_structures(source, target, list_title=source.title)
 
 
 def compare_list_structures(
-    source: ListStructure,
-    target: ListStructure,
+    source: ListDefinition,
+    target: ListDefinition,
     list_title: str | None = None,
 ) -> StructureReport:
-    """Compare two already-captured :class:`ListStructure` snapshots."""
+    """Compare two already-captured :class:`ListDefinition` snapshots."""
     report = StructureReport(list_title=list_title or source.title or "")
 
     target_by_name = {column.internal_name: column for column in target.fields}
-    report.missing_columns = sorted(
-        name for name in {column.internal_name for column in source.fields} if name not in target_by_name
-    )
+    captured_columns = [column.internal_name for column in source.fields]
+    report.missing_columns = sorted(name for name in captured_columns if name and name not in target_by_name)
     for column in source.fields:
         counterpart = target_by_name.get(column.internal_name)
         if counterpart is not None:
             report.column_mismatches.extend(_column_mismatches(column, counterpart))
     report.column_mismatches.sort()
 
-    target_content_types = {content_type.name for content_type in target.content_types if content_type.name}
+    target_content_types = {
+        definition.content_type.name for definition in target.content_types if definition.content_type.name
+    }
+    captured_content_types = [definition.content_type.name for definition in source.content_types]
     report.missing_content_types = sorted(
-        content_type.name
-        for content_type in source.content_types
-        if content_type.name and content_type.name not in target_content_types
+        name for name in captured_content_types if name and name not in target_content_types
     )
 
-    target_views = {view.title for view in target.views}
-    report.missing_views = sorted(view.title for view in source.views if view.title not in target_views)
+    target_views = {definition.view.title for definition in target.views if definition.view.title}
+    captured_views = [definition.view.title for definition in source.views]
+    report.missing_views = sorted(name for name in captured_views if name and name not in target_views)
 
     target_links = {
-        content_type.name: set(content_type.field_internal_names)
-        for content_type in target.content_types
-        if content_type.name
+        definition.content_type.name: set(definition.field_internal_names)
+        for definition in target.content_types
+        if definition.content_type.name
     }
-    for content_type in source.content_types:
-        if not content_type.name:
+    for definition in source.content_types:
+        if not definition.content_type.name:
             continue
-        existing = target_links.get(content_type.name)
+        existing = target_links.get(definition.content_type.name)
         if existing is None:
             continue  # the whole content type is already reported as missing
-        for internal_name in content_type.field_internal_names:
+        for internal_name in definition.field_internal_names:
             if internal_name not in existing:
-                report.missing_field_links.append(f"{content_type.name}: {internal_name}")
+                report.missing_field_links.append(f"{definition.content_type.name}: {internal_name}")
     report.missing_field_links.sort()
 
     for column in source.fields:
         counterpart = target_by_name.get(column.internal_name)
         if counterpart is not None and column.custom_formatter != counterpart.custom_formatter:
             report.formatting_mismatches.append(f"column {column.internal_name}: its formatting JSON differs")
-    target_views_by_title = {view.title: view for view in target.views if view.title}
-    for view in source.views:
-        counterpart = target_views_by_title.get(view.title)
-        if counterpart is not None and view.custom_formatter != counterpart.custom_formatter:
-            report.formatting_mismatches.append(f"view {view.title}: its formatting JSON differs")
+    target_views_by_title = {
+        definition.view.title: definition.view for definition in target.views if definition.view.title
+    }
+    for definition in source.views:
+        title = definition.view.title
+        counterpart = target_views_by_title.get(title) if title else None
+        if counterpart is not None and definition.view.custom_formatter != counterpart.custom_formatter:
+            report.formatting_mismatches.append(f"view {title}: its formatting JSON differs")
     report.formatting_mismatches.sort()
 
     for name, value in source.settings.items():

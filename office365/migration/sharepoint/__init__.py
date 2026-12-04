@@ -91,13 +91,8 @@ from office365.migration.sharepoint.site_settings import (
 )
 from office365.migration.sharepoint.site_verify import LIST_SECURITY, SiteVerificationReport, verify_site
 from office365.migration.sharepoint.structure import (
-    ContentTypeDefinition,
-    FieldDefinition,
-    ListStructure,
-    ViewDefinition,
     WebScopeProvisionReport,
     WebScopeStructure,
-    capture_list_structure,
     compare_web_scope_structure,
     load_list_structure,
     provision_list_structure,
@@ -111,18 +106,18 @@ from office365.migration.sharepoint.verify import (
     compare_list_structures,
     verify_list_structure,
 )
+from office365.sharepoint.lists.definition import ContentTypeDefinition, ListDefinition, ViewDefinition
 
 __all__ = [
     "AssessmentOptions",
     "BaseScanner",
     "ContentTypeDefinition",
     "EXTERNAL_LIST_TEMPLATE",
-    "FieldDefinition",
     "FieldScanner",
     "FileScanner",
     "FormFinding",
     "LargeSitesScanner",
-    "ListStructure",
+    "ListDefinition",
     "MigrationAssessor",
     "MigrationTenantAssessor",
     "PageCopyReport",
@@ -164,7 +159,6 @@ __all__ = [
     "apply_site_security",
     "capture_list_security",
     "apply_web_settings",
-    "capture_list_structure",
     "capture_navigation",
     "capture_permission_levels",
     "capture_site_groups",

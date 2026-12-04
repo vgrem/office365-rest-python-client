@@ -15,8 +15,6 @@ from collections.abc import Callable, Iterable
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
-from typing_extensions import TypeAlias
-
 from office365.migration.adapters import DataSource, DataTarget, MigrationProgress, checksum
 from office365.migration.base import (
     MigrationItem,
@@ -25,13 +23,12 @@ from office365.migration.base import (
     conflict_to_on_conflict,
     normalize_puid,
 )
-from office365.migration.sharepoint.structure import ListStructure, provision_list_structure
+from office365.migration.sharepoint.structure import provision_list_structure
 from office365.migration.sharepoint.transfer import Failure
 from office365.runtime.converters.records import records_from_items
 from office365.runtime.converters.scalars import (
     iso_or_none,
     iso_z,
-    normalize_guid,
     parse_datetime,
     parse_int,
     wall_clock_text,
@@ -44,10 +41,12 @@ from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import AUTHORSHIP, MODERATION, PERMISSIONS
 from office365.sharepoint.exceptions import SPFieldValidationException
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
+from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.field import Field
-from office365.sharepoint.fields.lookup import FieldLookup
+from office365.sharepoint.fields.item_schema import ItemSchema, TaxonomyColumn
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.listitems.moderation_status import SPModerationStatusType
+from office365.sharepoint.lists.definition import ListDefinition
 from office365.sharepoint.permissions import SiteLevel, site_access
 from office365.sharepoint.permissions.securable_object import SecurableObject
 from office365.sharepoint.principal.type import PrincipalType
@@ -91,13 +90,6 @@ def _cloned_folder(folder: "Folder", context=None) -> "Folder":
     ctx = context if context is not None else _cloned_context(folder)
     return ctx.web.get_folder_by_server_relative_path(server_relative_url).get().execute_query()
 
-
-#: The target's typed columns: ``(lookup: name -> referenced list id, user names,
-#: multi-lookup: name -> referenced list id, multi-user names, taxonomy:
-#: name -> (allows many, hidden note field internal name), multi-choice names)``.
-_TypedColumns: TypeAlias = (
-    "tuple[dict[str, str], set[str], dict[str, str], set[str], dict[str, tuple[bool, str | None]], set[str]]"
-)
 
 #: Always-projected system metadata: the author/editor ids an item is restored from and
 #: the unique-ACL flag. ``*`` omits them, so they are asked for by the role they play.
@@ -975,7 +967,7 @@ class SharePointListSource(DataSource):
 
         The projection is the columns of every typed column class, so the read does not
         depend on whatever ``$select`` a previous caller left on the shared ``fields``
-        collection -- ``List.fields`` survives a ``capture_list_structure`` read, which
+        collection -- ``List.fields`` survives a ``List.definition()`` read, which
         selects a narrower set.
         """
         if self._source_fields_cache is None:
@@ -1276,7 +1268,7 @@ class SharePointListTarget(DataTarget):
     every record's ``ContentTypeId`` is rewritten to the target id so items land
     under the recreated content type instead of the wrong (or a missing) one.
 
-    Pass ``structure`` (a :class:`~office365.migration.sharepoint.structure.ListStructure`
+    Pass ``structure`` (a :class:`~office365.migration.sharepoint.structure.ListDefinition`
     from :func:`~office365.migration.sharepoint.structure.load_list_structure`) to
     replay a captured list shape onto this target before the first record is written —
     what importing an export bundle needs, since the bundle's payload is records and
@@ -1321,7 +1313,7 @@ class SharePointListTarget(DataTarget):
         on_conflict: str | None = None,
         identity_field: str | None = DEFAULT_LIST_IDENTITY_FIELD,
         content_type_map: "ContentTypeMap | None" = None,
-        structure: "ListStructure | None" = None,
+        structure: "ListDefinition | None" = None,
     ) -> None:
         self._list = target_list
         self._structure = structure
@@ -1352,7 +1344,7 @@ class SharePointListTarget(DataTarget):
         # Lookup and Person columns carry an id that is only meaningful on the
         # source (list-local item id / site-user id). The target remaps each to its
         # own value on write and back to the source value on verification.
-        self._columns_cache: _TypedColumns | None = None
+        self._schema_cache: ItemSchema | None = None
         self._lookup_indexes: dict[str, tuple[dict[int, int], dict[int, int]]] = {}
         self._unresolved_lookups: set[tuple[str, int]] = set()
         self._unresolved_users: set[tuple[str, str]] = set()
@@ -1557,73 +1549,41 @@ class SharePointListTarget(DataTarget):
             self._identity_field = None
             self.warnings.append(f"could not create the {name!r} identity column: {e}")
 
-    def _columns(self) -> _TypedColumns:
-        """The target's typed columns.
+    def _schema(self) -> ItemSchema:
+        """The target's columns, classified once per instance.
 
-        Returns ``(lookup: name -> referenced list id, user names, multi-lookup:
-        name -> referenced list id, multi-user names, taxonomy: name -> (allows
-        many, hidden note field internal name), multi-choice names)``.
+        Every accessor below is one question about this single join, and the join is one
+        projected read of the field set: five reads would answer the same six facts.
         """
-        if self._columns_cache is None:
-            self._columns_cache = self._load_columns()
-        return self._columns_cache
+        if self._schema_cache is None:
+            self._schema_cache = self._load_schema()
+        return self._schema_cache
 
-    def _lookup_columns(self) -> dict[str, str]:
-        return self._columns()[0]
-
-    def _user_columns(self) -> set[str]:
-        return self._columns()[1]
-
-    def _multi_lookup_columns(self) -> dict[str, str]:
-        return self._columns()[2]
-
-    def _multi_user_columns(self) -> set[str]:
-        return self._columns()[3]
-
-    def _taxonomy_columns(self) -> dict[str, tuple[bool, str | None]]:
-        return self._columns()[4]
-
-    def _multi_choice_columns(self) -> set[str]:
-        return self._columns()[5]
-
-    def _load_columns(self) -> _TypedColumns:
-        lookups: dict[str, str] = {}
-        users: set[str] = set()
-        multi_lookups: dict[str, str] = {}
-        multi_users: set[str] = set()
-        taxonomy: dict[str, tuple[bool, str | None]] = {}
-        multi_choices: set[str] = set()
+    def _load_schema(self) -> ItemSchema:
         try:
             fields = self._list.fields.select(Field.scan_columns()).get().execute_query()
         except Exception as e:  # noqa: BLE001 — without columns we cannot remap; content still migrates
             self.warnings.append(f"could not read target columns for typed-value remapping: {e}")
-            return lookups, users, multi_lookups, multi_users, taxonomy, multi_choices
-        for field in fields:
-            internal_name = field.internal_name
-            if not internal_name or internal_name in _PERSON_EXCLUDED:
-                continue
-            if field.is_taxonomy:
-                # The companion note column that carries the write payload has a name
-                # the service chooses; the column itself resolves it from ``TextField``.
-                taxonomy[internal_name] = (field.is_multi_valued, cast(TaxonomyField, field).text_field_name)
-            elif field.is_person or field.is_lookup:
-                multiple = field.is_multi_valued
-                if field.is_person:
-                    if multiple:
-                        multi_users.add(internal_name)
-                    else:
-                        users.add(internal_name)
-                else:
-                    list_id = normalize_guid(cast(FieldLookup, field).lookup_list)
-                    if not list_id:
-                        continue
-                    if multiple:
-                        multi_lookups[internal_name] = list_id
-                    else:
-                        lookups[internal_name] = list_id
-            elif field.is_multi_choice:
-                multi_choices.add(internal_name)
-        return lookups, users, multi_lookups, multi_users, taxonomy, multi_choices
+            return ItemSchema.of([])
+        return ItemSchema.of(field for field in fields if field.internal_name not in _PERSON_EXCLUDED)
+
+    def _lookup_columns(self) -> dict[str, str]:
+        return self._schema().lookup_targets(multi=False)
+
+    def _user_columns(self) -> set[str]:
+        return self._schema().names_of(ColumnKind.USER, multi=False)
+
+    def _multi_lookup_columns(self) -> dict[str, str]:
+        return self._schema().lookup_targets(multi=True)
+
+    def _multi_user_columns(self) -> set[str]:
+        return self._schema().names_of(ColumnKind.USER, multi=True)
+
+    def _taxonomy_columns(self) -> dict[str, tuple[bool, str | None]]:
+        return {column.name: (column.multi, column.text_field) for column in self._schema().of_type(TaxonomyColumn)}
+
+    def _multi_choice_columns(self) -> set[str]:
+        return self._schema().names_of(ColumnKind.MULTI_CHOICE, multi=True)
 
     def _lookup_index(self, target_list_id: str) -> tuple[dict[int, int], dict[int, int]]:
         """``(source id -> target id, target id -> source id)`` for a referenced list."""
@@ -2621,7 +2581,7 @@ class SharePointLibraryTarget(DataTarget):
     rewrites the folder's content type id to its target counterpart, exactly as it
     does for an item record.
 
-    Pass ``structure`` (a :class:`~office365.migration.sharepoint.structure.ListStructure`
+    Pass ``structure`` (a :class:`~office365.migration.sharepoint.structure.ListDefinition`
     from :func:`~office365.migration.sharepoint.structure.load_list_structure`) to
     replay a captured shape onto the library before the first file is uploaded — the
     columns, content types, views and container settings of a bundle travel in its
@@ -2651,7 +2611,7 @@ class SharePointLibraryTarget(DataTarget):
         concurrency: int = 1,
         sp_list: "SPList | None" = None,
         content_type_map: "ContentTypeMap | None" = None,
-        structure: "ListStructure | None" = None,
+        structure: "ListDefinition | None" = None,
     ) -> None:
         if structure is not None and sp_list is None:
             raise ValueError("a structure snapshot needs the target list (sp_list) to be applied to")

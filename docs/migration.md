@@ -22,7 +22,7 @@ different content and deliver different fidelity:
 
 - **Client-side** (`SharePointLibrarySource/Target`, `SharePointListSource/Target`)
   drives the ordinary SharePoint REST API item by item: files and folders, record
-  lists and their attachments, and — via `capture_list_structure` /
+  lists and their attachments, and — via `List.definition()` /
   `provision_list_structure` — columns, content types, views, list container
   settings and column/view formatting JSON. No Azure.
 - **Server-side** (`SharePointPackageTarget` + `MigrationServerJob`) builds a
@@ -810,7 +810,7 @@ detector that fails degrades to a note instead of aborting the run.
 Target lists are created on demand (by title, with the source template type) and,
 by default, each list's **columns, content types, views and container settings
 are replayed** from the source before content is copied (`provision_structure=True`)
-— the same snapshot/replay used by `capture_list_structure` /
+— the same snapshot/replay used by `List.definition()` /
 `provision_list_structure` (below). Pass `provision_structure=False` to only
 create the containers. The server-side Migration API path is per-library and not
 supported for a whole-site task.
@@ -863,32 +863,41 @@ silent between the inventory and the first copy.
 
 ### Capturing list structure
 
-`capture_list_structure(sp_list)` reads a list's **columns** (with `SchemaXml`
-prepared for `CreateFieldAsXml`), **content types** (with their ordered field
-links), **views** (with their ordered columns) and **container settings**
-(versioning and its limits, moderation, draft visibility, attachments, item-level
-read/write security, list validation, and — for a document library — minor
-versions and required check-out) into a read-only, JSON-serializable
-`ListStructure` snapshot. Built-in/system and framework columns, hidden content
-types, and hidden/personal views are skipped, and only GET requests are issued:
+`List.definition()` reads a list's **columns** (with `SchemaXml` prepared for
+`CreateFieldAsXml`), **content types** (with their ordered field links), **views**
+(with their ordered columns) and **container settings** (versioning and its limits,
+moderation, draft visibility, attachments, item-level read/write security, list
+validation, and — for a document library — minor versions and required check-out)
+into a read-only, JSON-serializable `ListDefinition`. Built-in/system and framework
+columns, hidden content types, and hidden/personal views are skipped, and only GET
+requests are issued:
 
 ```python
 import json
 
-from office365.migration.sharepoint import ListStructure, capture_list_structure
+from office365.migration.offline import offline_sharepoint_context
+from office365.sharepoint.lists.definition import ListDefinition
 
 sp_list = source_ctx.web.lists.get_by_title("Projects")
-structure = capture_list_structure(sp_list)
-print(structure.title, len(structure.fields), len(structure.content_types), len(structure.views))
+definition = sp_list.definition()
+print(definition.title, len(definition.fields), len(definition.content_types), len(definition.views))
 
 with open("projects.structure.json", "w", encoding="utf-8") as fh:
-    json.dump(structure.to_dict(), fh, indent=2)
+    json.dump(definition.to_dict(), fh, indent=2)
 
 with open("projects.structure.json", encoding="utf-8") as fh:
-    restored = ListStructure.from_dict(json.load(fh))
+    restored = ListDefinition.from_dict(json.load(fh), offline_sharepoint_context())
 ```
 
-A snapshot can be inspected, persisted, and later replayed.
+Reading a definition back needs a client context, because a model object cannot exist
+without one; nothing is sent through it. `office365.migration.offline` supplies a bare
+SharePoint context for exactly that case, and `load_list_structure(path)` uses it.
+
+A snapshot can be inspected, persisted, and later replayed. Each definition in the file is the
+service's own document for that column, content type or view — the members the model already
+hydrates and spells — so the file states the version it was written at (`"version": 2`) and a
+reader refuses one it does not know rather than reading a differently-shaped document as if it
+were this one.
 
 The columns the capture asks for are not listed in the migration module: `SP.Field` declares
 the members that say what a column *is* (the `definition` facet — `SchemaXml`, the type
@@ -933,7 +942,6 @@ a re-run:
 
 ```python
 from office365.migration.sharepoint.package_target import SharePointPackageTarget
-from office365.migration.sharepoint.structure import capture_list_structure
 
 target = SharePointPackageTarget(
     target_ctx.site,
@@ -941,7 +949,7 @@ target = SharePointPackageTarget(
     content_uri=...,
     manifest_uri=...,
     sp_list=target_library,
-    structure=capture_list_structure(source_library),
+    structure=source_library.definition(),
 )
 ```
 
@@ -1069,7 +1077,7 @@ bundle/
 The sidecar sits **beside** `content/`, never inside it — a files source migrates
 every file it finds, so a snapshot in the tree would be copied into the library.
 `save_list_structure` / `load_list_structure` read and write it (the file is
-plain `ListStructure.to_dict()` JSON, which `capture_structure.py` also writes):
+plain `ListDefinition.to_dict()` JSON, which `capture_structure.py` also writes):
 
 ```python
 from office365.migration import ConflictResolution, MigrationJob, MigrationOptions
@@ -1077,7 +1085,6 @@ from office365.migration.adapters.filesystem import FileSystemSource, FileSystem
 from office365.migration.sharepoint import (
     SharePointLibrarySource,
     SharePointLibraryTarget,
-    capture_list_structure,
     load_list_structure,
     save_list_structure,
 )
@@ -1090,7 +1097,7 @@ job = MigrationJob(
 )
 job.plan()
 job.run()
-save_list_structure(capture_list_structure(source_library), "bundle/Documents.structure.json")
+save_list_structure(source_library.definition(), "bundle/Documents.structure.json")
 
 # import — the shape is replayed onto the target library before the first upload
 job = MigrationJob(

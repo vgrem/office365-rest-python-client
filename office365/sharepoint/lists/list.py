@@ -68,6 +68,12 @@ from office365.sharepoint.lists.base_type import is_document_library
 from office365.sharepoint.lists.bloom_filter import ListBloomFilter
 from office365.sharepoint.lists.creatables_info import CreatablesInfo
 from office365.sharepoint.lists.data_source import ListDataSource
+from office365.sharepoint.lists.definition import (
+    CAPTURE_COLUMNS,
+    ContentTypeDefinition,
+    ListDefinition,
+    ViewDefinition,
+)
 from office365.sharepoint.lists.document_template_type import DocumentTemplateType
 from office365.sharepoint.lists.exporter import ExportListProgress
 from office365.sharepoint.lists.render_data_parameters import RenderListDataParameters
@@ -945,6 +951,58 @@ class List(SecurableObject):
                 self.update()
 
         return self.ensure_property("ContentTypesEnabled").after_execute(_enable)
+
+    @site_access(SiteLevel.READ)
+    def definition(self) -> ListDefinition:
+        """Read this list's definition: its container facts, columns, content types and views.
+
+        Issues GET requests only -- nothing is written. The result round-trips through
+        :meth:`ListDefinition.to_dict` / :meth:`ListDefinition.from_dict`, so a plan can be
+        captured once and replayed onto another list later:
+
+            >>> definition = source.definition()
+            >>> definition.apply_to(target)
+        """
+        self.ensure_properties(["Title", "BaseTemplate", "BaseType", "Description", "ContentTypesEnabled"])
+        # Container settings (versioning, content approval, attachments, item-level permissions,
+        # validation) travel with the columns: a list created from its template alone keeps the
+        # template defaults, so a moderated or version-limited source would lose that policy.
+        setting_names = [*SETTING_ORDER, *VALIDATION_SETTINGS]
+        self.ensure_properties(setting_names).execute_query()
+
+        # Minor versions, their limit and required check-out exist only on document libraries,
+        # so they are captured only where they can be replayed.
+        library_only = set() if self.is_document_library else LIBRARY_ONLY_SETTINGS
+
+        definition = ListDefinition(
+            title=self.title,
+            base_template=self.base_template,
+            base_type=self.base_type,
+            description=self.description,
+            content_types_enabled=self.content_types_enabled,
+            settings={
+                name: value
+                for name in setting_names
+                if name not in library_only and (value := self.properties.get(name)) is not None
+            },
+        )
+
+        loaded_fields = self.fields.select(list(CAPTURE_COLUMNS)).get().execute_query()
+        definition.fields = [field for field in loaded_fields if field.is_user_defined]
+        replayable = {field.internal_name for field in definition.fields if field.internal_name}
+
+        for content_type in self.content_types.get().execute_query():
+            if content_type.hidden or not content_type.string_id:
+                continue
+            links = content_type.field_links.get().execute_query()
+            definition.content_types.append(ContentTypeDefinition.from_content_type(content_type, links, replayable))
+
+        for view in self.views.get().execute_query():
+            if view.hidden or view.personal_view:
+                continue
+            definition.views.append(ViewDefinition.from_view(view, list(view.view_fields.get().execute_query())))
+
+        return definition
 
     @site_access(SiteLevel.MANAGE)
     def ensure_settings(self, settings: Mapping[str, object]) -> Dict[str, str]:

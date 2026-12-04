@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import functools
+from typing import TYPE_CHECKING
 
 from office365.runtime.client_runtime_context import ClientRuntimeContext
+
+if TYPE_CHECKING:
+    from office365.sharepoint.client_context import ClientContext
 
 
 @functools.lru_cache(maxsize=1)
@@ -15,7 +19,7 @@ def offline_context() -> ClientRuntimeContext:
     return GraphClient(lambda: {"access_token": "-", "token_type": "Bearer"})
 
 
-def offline_sharepoint_context() -> ClientRuntimeContext:
+def offline_sharepoint_context() -> "ClientContext":
     """A SharePoint context at a placeholder address.
 
     Fresh per call: a caller that queues or retries is the only one holding it, so no

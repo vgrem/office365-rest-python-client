@@ -26,11 +26,7 @@ import tempfile
 from office365.migration import ConflictResolution, MigrationJob, MigrationOptions
 from office365.migration.adapters.filesystem import FileSystemSource, FileSystemTarget
 from office365.migration.sharepoint.adapters import SharePointLibrarySource, SharePointLibraryTarget
-from office365.migration.sharepoint.structure import (
-    capture_list_structure,
-    load_list_structure,
-    save_list_structure,
-)
+from office365.migration.sharepoint.structure import load_list_structure, save_list_structure
 from office365.sharepoint.client_context import ClientContext
 from tests.settings import client_id, password, team_site_url, tenant, username
 
@@ -102,9 +98,7 @@ def main():
     print(job.verify().summary())
 
     if not args.import_dir:
-        snapshot = save_list_structure(
-            capture_list_structure(ctx.web.get_list(args.library_url)), structure_path(args.target)
-        )
+        snapshot = save_list_structure(ctx.web.get_list(args.library_url).definition(), structure_path(args.target))
         print(f"Structure: {snapshot}")
 
 

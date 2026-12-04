@@ -78,6 +78,7 @@ from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.search.query.sort.sort import Sort
 from office365.sharepoint.sitedesigns.metadata import SiteDesignMetadata
+from office365.sharepoint.views.field_collection import ViewFieldCollection
 from requests import Response
 
 from tests import test_site_url
@@ -396,6 +397,20 @@ def test_sharepoint_json_light_metadata_stays_out_of_properties():
     )
     assert web.entity_type_name == "SP.Web"
     assert "__metadata" not in web.properties
+
+
+def test_a_wrapped_string_collection_keeps_its_names_in_order():
+    # JSON Light wraps a collection of scalars in ``results``; the names are what a caller
+    # reads, so the wrapper must not become the value.
+    ctx = ClientContext(test_site_url)
+    view_fields = ViewFieldCollection(ctx)
+    ODataRequest(test_site_url, JsonLightFormat()).hydrate(
+        view_fields,
+        {"d": {"Items": {"__metadata": {"type": "Collection(Edm.String)"}, "results": ["DocIcon", "Customer"]}}},
+        JsonLightFormat(),
+    )
+
+    assert list(view_fields) == ["DocIcon", "Customer"]
 
 
 def test_hydrate_is_the_mirror_of_to_json():

@@ -22,6 +22,20 @@ class ContentTypeCollection(EntityCollection[ContentType]):
     def __init__(self, context, resource_path=None, parent=None):
         super().__init__(context, ContentType, resource_path, parent)
 
+    @property
+    def ids_by_name(self) -> Dict[str, str]:
+        """The identifiers of the content types already loaded, keyed by name.
+
+        A projection of what is here, not a query: reading the content types is
+        :meth:`get` and running the request is the caller's ``execute_query()``, so
+        this sends nothing.
+        """
+        return {
+            name: string_id
+            for content_type in self
+            if (name := content_type.name) and (string_id := content_type.string_id)
+        }
+
     def find_by_name(self, name: str, *, required: bool = False) -> ContentType:
         """Look up the content type with the given name from the collection.
 

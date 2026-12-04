@@ -45,7 +45,6 @@ from office365.migration.sharepoint.security import apply_site_security
 from office365.migration.sharepoint.site_address import web_url
 from office365.migration.sharepoint.site_settings import WebSettingsReport, apply_web_settings
 from office365.migration.sharepoint.structure import (
-    capture_list_structure,
     compare_web_scope_structure,
     provision_list_structure,
     provision_web_scope_columns,
@@ -535,7 +534,7 @@ def _provision_structure(
         carrying the source ``ContentTypeId`` must be rewritten to the target
         one) and the human-readable warnings the target did not apply.
     """
-    structure = capture_list_structure(source_list)
+    structure = source_list.definition()
     entries: dict[str, str] = {}
     warnings: list[str] = []
     for warning in provision_list_structure(target_list, structure, content_type_map=entries, list_id_map=list_id_map):
