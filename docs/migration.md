@@ -1003,8 +1003,10 @@ guaranteed link failures.
   templates disagree on a built-in column (`LinkTitle` on a plain list, `LinkFilename`
   on a document library) provisions the view instead of failing the whole replay on
   `Column 'LinkTitle' does not exist`. The drop comes back as
-  `view 'X' was created without LinkTitle: the target list has no such column`, and
-  costs one projected `Fields` read per list that carries views.
+  `view 'X' was not recreated exactly: the list has no such column: LinkTitle`, and
+  costs one projected `Fields` read per list that carries views — queued ahead of the
+  view creates, so `List.ensure_views` stays a deferred `ensure_*` and one
+  `execute_query()` still drains the whole replay.
 - **Site columns are registered at web scope before any list is replayed.** A
   **site column** (one whose `Scope` is the web's server-relative URL, e.g.
   `/sites/team_in`, not the list's) used to be seen only *through the lists that

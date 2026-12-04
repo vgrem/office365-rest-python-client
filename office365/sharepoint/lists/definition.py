@@ -161,6 +161,19 @@ class ViewDefinition:
         """The definition of a live view, given its column names in display order."""
         return cls(view=view, field_internal_names=[name for name in field_names if name])
 
+    def fields_on(self, available: Iterable[str]) -> Tuple[List[str] | None, List[str]]:
+        """This view's columns as a list carrying ``available`` can hold them, and the rest.
+
+        ``None`` for the first answer means "the view's own defaults": either the definition
+        named no columns, or none of them exist on that list. The names it cannot hold come back
+        rather than being dropped silently, because such a view is still created without them.
+        """
+        usable: List[str] = []
+        missing: List[str] = []
+        for name in self.field_internal_names:
+            (usable if name in available else missing).append(name)
+        return usable or None, missing
+
 
 # --- what a definition has that another does not ------------------------------------
 

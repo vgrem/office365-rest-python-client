@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import IO, TYPE_CHECKING, Any, AnyStr, Callable, Dict, Optional, Union, cast
+from typing import IO, TYPE_CHECKING, Any, AnyStr, Callable, Dict, Iterable, Optional, Union, cast
 from uuid import UUID
 
 from typing_extensions import Self
@@ -1047,6 +1047,57 @@ class List(SecurableObject):
                 handle.update().execute_query()
             except Exception as exc:  # noqa: BLE001 - any rejection is an answer, not a crash
                 refused[name] = refusal(exc)
+        return refused
+
+    @site_access(SiteLevel.MANAGE)
+    def ensure_views(self, definitions: Iterable[ViewDefinition], *, on_conflict: str = "skip") -> Dict[str, str]:
+        """Recreate the views a definition captured, on the columns this list actually carries.
+
+        A view is created from the columns it names, so a column the target list cannot hold (a
+        plain list's ``LinkTitle`` on a document library, say) fails the whole call with
+        ``Column 'LinkTitle' does not exist`` instead of costing one column. So the plan is made
+        from the list's own columns, which is the one read here: the views are queued from what
+        that read answers, inside the same execute that drains them.
+
+        Deferred like every other ``ensure_*``: nothing is sent until ``execute_query()``.
+
+        Args:
+            definitions: The captured views, each with its columns in display order.
+            on_conflict: ``"skip"`` (default) or ``"update"``, passed to
+                :meth:`ViewCollection.ensure_view <office365.sharepoint.views.collection.ViewCollection.ensure_view>`.
+
+        Returns:
+            A mapping the queued pass fills as it runs: the reason each view was not recreated
+            exactly, keyed by title. Read it after ``execute_query()``.
+        """
+        wanted: list[tuple[str, ViewDefinition]] = []
+        for definition in definitions:
+            title = definition.view.title
+            if title:
+                wanted.append((title, definition))
+        refused: Dict[str, str] = {}
+        if not wanted:
+            return refused
+
+        def _plan(fields: FieldCollection) -> None:
+            """Queue each view on the subset of its columns this list has."""
+            available = {field.internal_name for field in fields if field.internal_name}
+            for title, definition in wanted:
+                view = definition.view
+                names, missing = definition.fields_on(available)
+                if missing:
+                    refused[title] = f"the list has no such column: {', '.join(missing)}"
+                self.views.ensure_view(
+                    title,
+                    fields=names,
+                    row_limit=view.row_limit,
+                    view_type=view.view_type,
+                    paged=view.paged,
+                    personal_view=view.personal_view,
+                    on_conflict=on_conflict,
+                )
+
+        self.fields.select(["InternalName"]).get().after_execute(_plan)
         return refused
 
     def ensure_field(

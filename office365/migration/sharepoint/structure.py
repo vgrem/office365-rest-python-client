@@ -56,7 +56,7 @@ import logging
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from office365.migration.map import ContentTypeMap
 from office365.migration.offline import offline_sharepoint_context
@@ -72,7 +72,6 @@ from office365.sharepoint.fields.schema import (
 from office365.sharepoint.lists.definition import (
     ContentTypeDefinition,
     ListDefinition,
-    ViewDefinition,
 )
 from office365.sharepoint.lists.settings import VALIDATION_SETTINGS
 from office365.sharepoint.permissions import SiteLevel, site_access
@@ -227,11 +226,17 @@ def provision_list_structure(
     _provision_columns(sp_list, structure, list_id_map, warnings)
     created = _provision_content_types(sp_list, structure, on_conflict)
     warnings.extend(_link_content_types(sp_list, structure, created, content_type_map))
-    _provision_views(sp_list, structure, warnings, on_conflict)
+    refused_views = sp_list.ensure_views(structure.views, on_conflict=on_conflict)
 
     _apply_list_settings(sp_list, structure, warnings, validation=True)
 
     sp_list.execute_query()
+    # A view's columns are only settled once the queued pass above has run -- the read it plans
+    # them from is itself queued -- so the note each view earns is written here.
+    for title, reason in refused_views.items():
+        warning = f"view '{title}' was not recreated exactly: {reason}"
+        logger.debug(warning)
+        warnings.append(warning)
     _apply_formatting(sp_list, structure, warnings)
     return warnings
 
@@ -306,58 +311,6 @@ def _link_content_types(
         captured = [item.content_type for item in structure.content_types]
         content_type_map.update(ContentTypeMap.build(captured, content_types).entries)
     return warnings
-
-
-def _provision_views(sp_list: SPList, structure: ListDefinition, warnings: List[str], on_conflict: str) -> None:
-    """Recreate the captured views with the columns the target list actually has."""
-    if not structure.views:
-        return
-    columns = _existing_field_names(sp_list)
-    for definition in structure.views:
-        view = definition.view
-        if not view.title:
-            continue
-        sp_list.views.ensure_view(
-            view.title,
-            fields=_view_fields(definition, columns, warnings),
-            row_limit=view.row_limit,
-            view_type=view.view_type,
-            paged=view.paged,
-            personal_view=view.personal_view,
-            on_conflict=on_conflict,
-        )
-
-
-def _existing_field_names(sp_list: SPList) -> Set[str]:
-    """The internal names of the columns ``sp_list`` actually carries.
-
-    One read, and only when the snapshot has views to replay. It is what lets a view
-    be recreated on a list whose type cannot hold every captured column (a plain
-    list's ``LinkTitle`` on a document library) instead of failing the whole replay
-    on ``Column 'LinkTitle' does not exist`` — measured live, 2026-02.
-    """
-    return {
-        field.internal_name
-        for field in sp_list.fields.select(["InternalName"]).get().execute_query()
-        if field.internal_name
-    }
-
-
-def _view_fields(definition: ViewDefinition, view_columns: Set[str], warnings: List[str]) -> List[str] | None:
-    """The captured view's columns, minus the ones the target has no column for.
-
-    ``None`` means "the view's own defaults": either the snapshot named no columns or
-    none of them exist on the target. A dropped column is reported, never silent —
-    the view is still created, which is why the replay stays best-effort.
-    """
-    wanted = [name for name in definition.field_internal_names if name]
-    missing = [name for name in wanted if name not in view_columns]
-    if not missing:
-        return wanted or None
-    warnings.append(
-        f"view '{definition.view.title}' was created without {', '.join(missing)}: the target list has no such column"
-    )
-    return [name for name in wanted if name in view_columns] or None
 
 
 def _apply_formatting(sp_list: SPList, structure: ListDefinition, warnings: List[str]) -> None:
