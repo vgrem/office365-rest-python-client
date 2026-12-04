@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import ClassVar, Optional
 
-from office365.migration.sharepoint.structure import rewrite_lookup_schema
 from office365.runtime.converters.scalars import normalize_guid
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import ORIGIN_ATTRIBUTES, FieldSchema
@@ -71,25 +70,22 @@ class TestFieldSchema(SPTestCase):
         # The live read is the edit, not a second spelling of it.
         self.assertEqual(copied, FieldSchema.parse(field.schema_xml).without_origin_attributes().to_xml())
 
-    def test_02_a_rewritten_lookup_resolves_against_the_list_it_names(self):
-        """Rewritten to the other list and created there, the column reads back repointed."""
+    def test_02_a_repointed_lookup_resolves_against_the_list_it_names(self):
+        """Handed to the other list, a lookup into *this* one is created repointed."""
         field = self._read(self.source_list, self.lookup.internal_name)
-        rewritten, unresolved = rewrite_lookup_schema(
-            field.schema_xml_for_copy(),
-            {normalize_guid(self.target_list.id): normalize_guid(self.source_list.id)},
-        )
-        self.assertIsNone(unresolved)
-        self.assertIsNotNone(rewritten)
-        self.assertEqual(FieldSchema.parse(rewritten).list_id, "{%s}" % normalize_guid(self.source_list.id))
+        source_id = normalize_guid(self.source_list.id) or ""
+        target_id = normalize_guid(self.target_list.id) or ""
 
-        self.target_list.fields.ensure_xml(rewritten, "RelatedItem", on_conflict="update").execute_query()
+        refusals = self.target_list.fields.ensure_columns([field], list_id_map={target_id: source_id})
+        self.assertEqual(refusals, {})
 
         read_back = self._read(self.target_list, "RelatedItem")
         self.assertEqual(read_back.type_as_string, "Lookup")
-        self.assertEqual(FieldSchema.parse(read_back.schema_xml).list_id, FieldSchema.parse(rewritten).list_id)
+        self.assertEqual(FieldSchema.parse(read_back.schema_xml).list_id, "{%s}" % source_id)
         # The service echoed the definition back; only the origin attributes it adds
         # itself (and the list id, which is by definition different) are ignored.
-        self.assertEqual(FieldSchema.comparable(rewritten), FieldSchema.comparable(read_back.schema_xml))
+        repointed = FieldSchema.parse(field.schema_xml_for_copy()).with_list(source_id).to_xml()
+        self.assertEqual(FieldSchema.comparable(repointed), FieldSchema.comparable(read_back.schema_xml))
 
     def test_03_an_edit_reaches_the_root_and_nothing_else(self):
         """A child that carries the same attribute names is left alone.

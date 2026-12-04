@@ -14,9 +14,11 @@ from typing import Any
 
 from office365.runtime.client_request_exception import ClientRequestException
 from office365.runtime.client_runtime_context import ClientRuntimeContext
+from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.exceptions import SPFieldValidationException
 from office365.sharepoint.fields.collection import FieldCollection
 from office365.sharepoint.fields.field import Field
+from office365.sharepoint.lists.definition import ListDefinition
 
 from tests._scripted_transport import RoutingTransport, sharepoint
 
@@ -125,3 +127,111 @@ def test_a_column_already_there_is_not_created() -> None:
 
     assert field.is_loaded is True
     assert not [url for url in transport.calls if "CreateFieldAsXml" in url]
+
+
+# --- columns a collection carries --------------------------------------------
+
+_SOURCE_LIST = "11111111-1111-1111-1111-111111111111"
+_TARGET_LIST = "22222222-2222-2222-2222-222222222222"
+_TERM_SET = "33333333-3333-3333-3333-333333333333"
+_WEB_ID = "/Guid(44444444-4444-4444-4444-444444444444)/"
+
+_TEXT = {"InternalName": "Customer", "TypeAsString": "Text", "SchemaXml": '<Field Type="Text" Name="Customer" />'}
+_LOOKUP = {
+    "InternalName": "RelatedItem",
+    "TypeAsString": "Lookup",
+    "SchemaXml": f'<Field Type="Lookup" Name="RelatedItem" List="{{{_SOURCE_LIST}}}" ShowField="Title" />',
+}
+_TERM = {
+    "InternalName": "Topic",
+    "TypeAsString": "TaxonomyFieldType",
+    "SchemaXml": f'<Field Type="TaxonomyFieldType" Name="Topic"><Customization><ArrayOfProperty>'
+    f"<Property><Name>TermSetId</Name><Value>{_TERM_SET}</Value></Property></ArrayOfProperty>"
+    f"</Customization></Field>",
+}
+_EXTERNAL = {"InternalName": "Account", "TypeAsString": "BusinessData", "SchemaXml": '<Field Type="BusinessData"/>'}
+_UNREAD = {"InternalName": "Ghost", "TypeAsString": "Text"}
+
+#: What a column create, a collection read and the web's own id answered during a plan.
+_PLANNED = [
+    ("getByInternalNameOrTitle", _ABSENT),
+    ("CreateFieldAsXml", {"http_status": 200, "body": {"d": {}}}),
+    ("Fields", {"http_status": 200, "body": {"d": {"results": []}}}),
+    ("$select=Id", {"http_status": 200, "body": {"d": {"Id": _WEB_ID}}}),
+]
+
+
+def _carried(context: ClientContext, *columns: dict[str, Any]) -> list[Field]:
+    """The columns of a captured definition -- the shape a replay is handed."""
+    return ListDefinition.from_dict({"version": 2, "fields": list(columns)}, context).fields
+
+
+def _columns(context: ClientContext, transport: RoutingTransport, *columns: dict[str, Any]) -> dict[str, str]:
+    """Ask the list's fields collection to carry ``columns``, then submit what it queued."""
+    fields = context.web.lists.get_by_title("Docs").fields
+    refusals = {name: reason for name, reason in fields.ensure_columns(_carried(context, *columns)).items()}
+    context.execute_query()
+    return refusals
+
+
+def _payloads(transport: RoutingTransport, marker: str) -> list[dict[str, Any]]:
+    """The bodies posted to the urls containing ``marker``, in call order."""
+    return [options.data["parameters"] for options in transport.requests if marker in options.url and options.data]
+
+
+def test_a_lookup_is_repointed_at_the_list_it_names() -> None:
+    transport = RoutingTransport(list(_PLANNED))
+    context, _ = sharepoint(transport)
+    context.web.lists.get_by_title("Docs").fields.ensure_columns(
+        _carried(context, _LOOKUP), list_id_map={_SOURCE_LIST: _TARGET_LIST}
+    )
+
+    context.execute_query()
+
+    (created,) = _payloads(transport, "CreateFieldAsXml")
+    assert f'List="{{{_TARGET_LIST}}}"' in created["SchemaXml"]
+
+
+def test_a_lookup_into_a_list_the_replay_does_not_carry_is_reported() -> None:
+    transport = RoutingTransport(list(_PLANNED))
+    context, _ = sharepoint(transport)
+
+    refusals = _columns(context, transport, _LOOKUP)
+
+    assert refusals == {
+        "RelatedItem": f"it is a lookup into list {{{_SOURCE_LIST}}}, and no target list was given for it"
+    }
+    assert not _payloads(transport, "CreateFieldAsXml")
+
+
+def test_a_column_the_capture_could_not_read_is_reported() -> None:
+    transport = RoutingTransport(list(_PLANNED))
+    context, _ = sharepoint(transport)
+
+    refusals = _columns(context, transport, _EXTERNAL, _UNREAD)
+
+    assert refusals == {
+        "Account": "its values live in an external (BCS) system, which a replay cannot write",
+        "Ghost": "its schema was not read, so there is nothing to replay",
+    }
+    assert not _payloads(transport, "CreateFieldAsXml")
+
+
+def test_a_term_column_follows_the_columns_whose_read_executes_them() -> None:
+    transport = RoutingTransport(list(_PLANNED))
+    context, _ = sharepoint(transport)
+
+    _columns(context, transport, _TEXT, _TERM)
+
+    schemas = [payload["SchemaXml"] for payload in _payloads(transport, "CreateFieldAsXml")]
+    # A term column is a hidden note field plus the column that binds the term set.
+    assert 'Name="Customer"' in schemas[0]
+    assert any('Type="Note"' in schema for schema in schemas[1:])
+    assert any("TaxonomyFieldType" in schema for schema in schemas[1:])
+
+    # The scalar create is submitted by the collection read, which therefore precedes
+    # the term column's creates -- that is why the two kinds are replayed in this order.
+    urls = transport.calls
+    creates = [position for position, url in enumerate(urls) if "CreateFieldAsXml" in url]
+    collection_read = next(position for position, url in enumerate(urls) if url.endswith("/Fields"))
+    assert creates[0] < collection_read < creates[1]

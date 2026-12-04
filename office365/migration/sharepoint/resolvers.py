@@ -526,7 +526,7 @@ def _provision_structure(
         target_list: The target list to replay it onto (container must exist).
         list_id_map: Normalized source list id -> target list id, used to repoint
             lookup columns at the target list (see
-            :func:`~office365.migration.sharepoint.structure.rewrite_lookup_schema`).
+            :meth:`~office365.sharepoint.fields.collection.FieldCollection.ensure_columns`).
 
     Returns:
         The content-type identity map built while provisioning (SharePoint

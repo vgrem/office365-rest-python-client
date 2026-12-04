@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, TypeVar, Union, cast
 
+from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.paths.service_operation import ServiceOperationPath
 from office365.runtime.queries.create_entity import CreateEntityQuery
 from office365.runtime.queries.service_operation import ServiceOperationQuery
@@ -9,13 +10,15 @@ from office365.runtime.types.collections import StringCollection
 from office365.sharepoint.entity_collection import EntityCollection
 from office365.sharepoint.fields.calculated import FieldCalculated
 from office365.sharepoint.fields.choice import FieldChoice
+from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.creation_information import FieldCreationInformation
 from office365.sharepoint.fields.date_time import FieldDateTime
-from office365.sharepoint.fields.field import Field
+from office365.sharepoint.fields.field import Field, schema_property
 from office365.sharepoint.fields.geolocation import FieldGeolocation
 from office365.sharepoint.fields.multi_choice import FieldMultiChoice
 from office365.sharepoint.fields.multi_line_text import FieldMultiLineText
 from office365.sharepoint.fields.number import FieldNumber
+from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.fields.text import FieldText
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.fields.url import FieldUrl
@@ -188,6 +191,106 @@ class FieldCollection(EntityCollection[Field]):
             on_conflict=on_conflict,
             verify_create=True,
         )
+
+    def ensure_columns(
+        self,
+        definitions: Iterable[Field],
+        *,
+        list_id_map: Optional[Mapping[str, str]] = None,
+    ) -> Dict[str, str]:
+        """Ensure this collection carries the given columns (idempotent, executes).
+
+        One plan for the whole set, in the order the service makes possible:
+
+        * a column whose values live in another system (``ColumnKind.EXTERNAL``) is
+          reported, never created: its schema would register a column that resolves
+          nothing here;
+        * a lookup schema names the list it resolves against, and replayed verbatim it
+          would name a list id that does not exist here, so it is repointed at the id
+          ``list_id_map`` gives it -- and reported rather than created broken when that
+          map names no target. A schema that names no list (``List="UserInfo"``, the
+          user column's own user-information list) travels as it stands;
+        * any other column is created from its schema (:meth:`ensure_xml`);
+        * a managed-metadata column is not created from its schema at all -- that schema
+          names the *source* web's hidden taxonomy list and note column -- so it goes
+          through :meth:`~office365.sharepoint.taxonomy.field.TaxonomyField.create`,
+          which binds this web's own. Those follow the scalar columns because the read
+          that executes their creates is also what tells an existing term column from a
+          missing one: recreating one adds a second hidden note column beside it.
+
+        Args:
+            definitions: The columns to carry, as field models -- a captured
+                ``ListDefinition.fields``, or the columns another web carries.
+            list_id_map: Normalized source list id -> target list id. A lookup whose
+                list is absent is reported, not created.
+
+        Returns:
+            Internal name -> why this collection does not carry the column; empty when
+            it carries them all.
+        """
+        refusals: Dict[str, str] = {}
+        taxonomy: list[Field] = []
+        for definition in definitions:
+            name = definition.internal_name or ""
+            kind = definition.kind
+            if kind is ColumnKind.EXTERNAL:
+                refusals[name] = "its values live in an external (BCS) system, which a replay cannot write"
+                continue
+            schema_xml = definition.schema_xml_for_copy()
+            if not schema_xml:
+                refusals[name] = "its schema was not read, so there is nothing to replay"
+                continue
+            if kind is ColumnKind.TAXONOMY:
+                taxonomy.append(definition)
+                continue
+            if kind is ColumnKind.LOOKUP:
+                schema = FieldSchema.parse(schema_xml)
+                referenced = normalize_guid(schema.list_id) if schema is not None else None
+                target = list_id_map.get(referenced) if referenced is not None and list_id_map is not None else None
+                if referenced is not None and target is None:
+                    refusals[name] = f"it is a lookup into list {{{referenced}}}, and no target list was given for it"
+                    continue
+                if schema is not None and target is not None:
+                    schema_xml = schema.with_list(target).to_xml()
+            self.ensure_xml(schema_xml, name)
+        self._ensure_taxonomy(taxonomy, refusals)
+        return refusals
+
+    def _ensure_taxonomy(self, definitions: list[Field], refusals: Dict[str, str]) -> None:
+        """Create the managed-metadata columns this collection lacks, and execute them.
+
+        A term column's binding lives in its own hidden note field, which
+        ``TaxonomyField.create`` provisions per web, so the read here is what makes the
+        create addressable at all -- and it is the same read that already has to answer
+        which of them the collection carries.
+        """
+        if not definitions:
+            return
+        existing = {field.internal_name for field in self.get().execute_query() if field.internal_name}
+        queued = 0
+        for definition in definitions:
+            name = definition.internal_name or ""
+            if name in existing:
+                continue
+            schema_xml = definition.schema_xml_for_copy() or ""
+            term_set = schema_property(schema_xml, "TermSetId")
+            if not term_set:
+                refusals[name] = "its term set id could not be read"
+                continue
+            try:
+                TaxonomyField.create(
+                    self,
+                    name,
+                    term_set,
+                    schema_property(schema_xml, "SspId"),
+                    definition.is_multi_valued,
+                )
+            except Exception as e:  # noqa: BLE001 - reported, not raised: one column may fail alone
+                refusals[name] = str(e)
+                continue
+            queued += 1
+        if queued:
+            self.context.execute_query()
 
     def add_calculated(self, title: str, formula: str, description: Optional[str] = None) -> FieldCalculated:
         """Creates a Calculated field

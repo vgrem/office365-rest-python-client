@@ -61,15 +61,13 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 from office365.migration.map import ContentTypeMap
 from office365.migration.offline import offline_sharepoint_context
 from office365.runtime.client_request_exception import ClientRequestException, refusal
-from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import PROVENANCE
 from office365.sharepoint.contenttypes.content_type import ContentType
-from office365.sharepoint.fields.field import LOOKUP_FIELD_TYPES, Field, schema_property
+from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import (
     CONTAINER_ATTRIBUTES,
     SERVER_ASSIGNED_ATTRIBUTES,
-    FieldSchema,
 )
 from office365.sharepoint.lists.definition import (
     ContentTypeDefinition,
@@ -101,7 +99,6 @@ __all__ = [
     "load_list_structure",
     "provision_list_structure",
     "provision_web_scope_columns",
-    "rewrite_lookup_schema",
     "save_list_structure",
     "web_scope_note",
 ]
@@ -167,75 +164,6 @@ def load_list_structure(path: str | Path) -> ListDefinition:
     return ListDefinition.from_dict(data, offline_sharepoint_context())
 
 
-def rewrite_lookup_schema(
-    schema_xml: Optional[str], list_id_map: Dict[str, str] | None
-) -> tuple[Optional[str], Optional[str]]:
-    """Repoint a lookup column's ``SchemaXml`` at the target list.
-
-    A lookup column is recreated from its source ``SchemaXml``, which names the
-    *source* list (``List="{source-guid}"``). Replayed verbatim onto another site
-    the target column points at a list id that does not exist there, so the column
-    is broken and every value written to it is silently dropped. Given a
-    ``list_id_map`` (normalized source list id -> normalized target list id) this
-    rewrites the attribute to the target list.
-
-    Returns ``(schema, unresolved)``: the rewritten schema (or ``None`` when the
-    field must be skipped), and the unresolved source list id when the referenced
-    list is not part of the migration (so the caller can warn).
-    """
-    schema = FieldSchema.parse(schema_xml)
-    if schema is None or schema.type_name not in LOOKUP_FIELD_TYPES:
-        return schema_xml, None
-    if schema.list_id is None:
-        return schema_xml, None
-    referenced = normalize_guid(schema.list_id)
-    if referenced is None:
-        # ``List="UserInfo"`` (the User column's user-information list) is a
-        # keyword, portable as-is.
-        return schema_xml, None
-    target = (list_id_map or {}).get(referenced)
-    if target is None:
-        return None, referenced
-    return schema.with_list(target).to_xml(), None
-
-
-def _ensure_taxonomy_field(container: SPList | Web, field: Field, warnings: List[str]) -> Optional[Field]:
-    """Recreate a managed-metadata column bound to the same term set on the target.
-
-    A taxonomy column cannot be replayed from its ``SchemaXml``: that schema names
-    the *source* web's hidden TaxonomyHiddenList and note field, so the copy ends
-    up pointing at columns that do not exist on the target and every value is
-    dropped. ``TaxonomyField.create`` lets SharePoint provision a fresh hidden
-    note column and bind ``LookupList`` to the target web's TaxonomyHiddenList.
-
-    Returns the pending column (its create is only submitted on the context's next
-    ``execute_query()``), or ``None`` when it could not even be queued.
-    """
-    name = field.internal_name or ""
-    schema_xml = field.schema_xml_for_copy()
-    term_set = schema_property(schema_xml, "TermSetId")
-    if not term_set:
-        warning = f"taxonomy column '{name}' was not recreated: its term set id could not be read"
-        logger.debug(warning)
-        warnings.append(warning)
-        return None
-    from office365.sharepoint.taxonomy.field import TaxonomyField
-
-    try:
-        return TaxonomyField.create(
-            container.fields,
-            name,
-            term_set,
-            schema_property(schema_xml, "SspId"),
-            field.is_multi_valued,
-        )
-    except Exception as exc:  # noqa: BLE001 - best effort, surfaced as a warning
-        warning = f"taxonomy column '{name}' could not be recreated: {exc}"
-        logger.debug(warning)
-        warnings.append(warning)
-        return None
-
-
 @site_access(SiteLevel.MANAGE)
 def provision_list_structure(
     sp_list: SPList,
@@ -273,9 +201,10 @@ def provision_list_structure(
             :class:`~office365.migration.map.ContentTypeMap`).
         list_id_map: An optional mapping of **normalized** source list ids to target
             list ids, used to repoint a lookup column's ``SchemaXml`` at the target
-            list (see :func:`rewrite_lookup_schema`). When a lookup references a list
-            absent from the map, the column is skipped and reported as a warning
-            rather than created broken.
+            list (see
+            :meth:`~office365.sharepoint.fields.collection.FieldCollection.ensure_columns`).
+            When a lookup references a list absent from the map, the column is skipped
+            and reported as a warning rather than created broken.
 
     Returns:
         Human-readable warnings for anything the server would not let us apply
@@ -310,68 +239,11 @@ def provision_list_structure(
 def _provision_columns(
     sp_list: SPList, structure: ListDefinition, list_id_map: Dict[str, str] | None, warnings: List[str]
 ) -> None:
-    """Queue a create for each captured column, managed metadata last."""
-    taxonomy: List[Field] = []
-    for field in structure.fields:
-        if not field.schema_xml:
-            continue
-        if field.is_taxonomy:
-            taxonomy.append(field)
-        else:
-            _queue_column(sp_list, field, list_id_map, warnings)
-    if taxonomy:
-        _provision_taxonomy_columns(sp_list, taxonomy, warnings)
-
-
-def _queue_column(sp_list: SPList, field: Field, list_id_map: Dict[str, str] | None, warnings: List[str]) -> None:
-    """Queue a create for one captured column, or say why the target cannot carry it.
-
-    An external-data column is a *reference* into a BDC model: replaying its schema would
-    create a column that resolves nothing on the target, so it is reported here and the
-    list itself is reported as a handoff.
-    """
-    name = field.internal_name or ""
-    if field.is_external_data:
-        _report_skipped_column(
-            warnings,
-            name,
-            "it is bound to an external (BCS) content type, which a client-side migration cannot provision",
-        )
-        return
-    schema_xml, unresolved = rewrite_lookup_schema(field.schema_xml_for_copy(), list_id_map)
-    if unresolved is not None:
-        _report_skipped_column(
-            warnings,
-            name,
-            f"it is a lookup into list {{{unresolved}}}, which is not part of this migration",
-        )
-        return
-    assert schema_xml is not None  # a skipped lookup always names its unresolved list id
-    sp_list.fields.ensure_xml(schema_xml, name)
-
-
-def _provision_taxonomy_columns(sp_list: SPList, fields: List[Field], warnings: List[str]) -> None:
-    """Recreate managed-metadata columns, skipping the ones the list already carries.
-
-    They are not created from their schema like the rest (``TaxonomyField.create`` binds
-    the target web's own hidden taxonomy list), and they follow the scalar columns
-    because the read below is what executes those creates. The read is also what tells an
-    existing column from a missing one: recreating one adds a duplicate hidden note field
-    beside a second column of the same name.
-    """
-    existing = {field.internal_name for field in sp_list.fields.get().execute_query() if field.internal_name}
-    for field in fields:
-        if field.internal_name in existing:
-            continue
-        _ensure_taxonomy_field(sp_list, field, warnings)
-    sp_list.execute_query()
-
-
-def _report_skipped_column(warnings: List[str], internal_name: str, reason: str) -> None:
-    """Name the column and the reason in one line, for the log and for the caller."""
-    warning = f"column '{internal_name}' was not recreated: {reason}"
-    logger.debug(warning)
-    warnings.append(warning)
+    """Register each captured column, and name the ones the target cannot carry."""
+    for name, reason in sp_list.fields.ensure_columns(structure.fields, list_id_map=list_id_map).items():
+        warning = f"column '{name}' was not recreated: {reason}"
+        logger.debug(warning)
+        warnings.append(warning)
 
 
 def _provision_content_types(
@@ -856,84 +728,6 @@ def _web_field_definition(web: Web, name: str) -> Optional[Field]:
         return None
 
 
-def _web_column_exists(web: Web, name: str) -> bool:
-    """Whether ``name`` is a field of ``web`` now (the verification after a create)."""
-    try:
-        web.fields.get_by_internal_name_or_title(name).get().execute_query()
-    except Exception:  # noqa: BLE001 — absent or unreadable means "not there"
-        return False
-    return True
-
-
-def _create_web_column(web: Web, schema_xml: str, name: str, report: WebScopeProvisionReport) -> None:
-    """Create one column from its schema and verify it by presence.
-
-    SharePoint Online registers the column and *then* raises
-    ``SPFieldValidationException`` ("The object has been updated by another user
-    since it was last fetched"), so the exception is not evidence of failure: what
-    the web carries afterwards is. The one exception is a name that is already
-    taken: the server refuses the create with "A duplicate field name ... was
-    found", and the web's own collection read does not have to list it (a subsite
-    can answer that read with nothing at all), so the refusal is the only evidence
-    that the name is reachable — and it is not a failure to copy onto it.
-    """
-    error: Optional[BaseException] = None
-    try:
-        web.fields.create_field_as_xml(schema_xml).execute_query()
-    except Exception as e:  # noqa: BLE001 — verified by presence below instead
-        error = e
-        logger.debug("create web column '%s' raised: %s", name, e)
-    if _web_column_exists(web, name):
-        report.created.append(name)
-        return
-    if error is not None and "duplicate field name" in str(error).lower():
-        report.present.append(name)
-        return
-    report.failed[name] = str(error or "the column is not on the web after the create")
-
-
-def _provision_web_column(
-    source_web: Web,
-    target_web: Web,
-    name: str,
-    list_id_map: Dict[str, str] | None,
-    report: WebScopeProvisionReport,
-) -> None:
-    """Create one missing web column, recording in ``report`` why it is not there."""
-    field = _web_field_definition(source_web, name)
-    schema_xml = field.schema_xml_for_copy() if field is not None else None
-    if field is None or not schema_xml:
-        report.skipped.append(f"web column '{name}' was not recreated: its schema could not be read")
-        return
-    if field.is_external_data:
-        report.skipped.append(
-            f"web column '{name}' was not recreated: it is bound to an external (BCS) content type, "
-            "which a client-side migration cannot provision"
-        )
-        return
-    if field.is_taxonomy:
-        notes: List[str] = []
-        created = _ensure_taxonomy_field(target_web, field, notes)
-        if created is not None:
-            try:
-                created.execute_query()
-            except Exception as e:  # noqa: BLE001 — verified by presence below instead
-                logger.debug("create web taxonomy column '%s' raised: %s", name, e)
-        if _web_column_exists(target_web, name):
-            report.created.append(name)
-        else:
-            report.failed[name] = notes[-1] if notes else "the taxonomy column is not on the web after the create"
-        return
-    rewritten, unresolved = rewrite_lookup_schema(schema_xml, list_id_map)
-    if unresolved is not None:
-        report.skipped.append(
-            f"web column '{name}' was not recreated: it is a lookup into list {{{unresolved}}}, "
-            "which is not part of this migration"
-        )
-        return
-    _create_web_column(target_web, rewritten or schema_xml, name, report)
-
-
 def provision_web_scope_columns(
     source_web: Web,
     target_web: Web,
@@ -951,25 +745,54 @@ def provision_web_scope_columns(
     the site columns it inherits, so a replayed list then uses the web column
     instead of minting a second, list-scoped copy of it.
 
-    A column is recreated from its source ``SchemaXml`` (origin attributes stripped
-    by :meth:`~office365.sharepoint.fields.field.Field.schema_xml_for_copy`), a
-    lookup is repointed at the target list, and a managed-metadata column goes
-    through ``TaxonomyField.create`` so it binds the target web's own hidden
-    taxonomy list instead of the source's. Content types are deliberately not
-    attempted: SharePoint Online refuses a field link on a site-scope content type
-    over REST, so a recreated one would be empty.
+    The columns are read from the source web and handed to
+    :meth:`~office365.sharepoint.fields.collection.FieldCollection.ensure_columns`,
+    which is also what a list replay uses, so a column is recreated the same way at
+    either scope. Content types are deliberately not attempted: SharePoint Online
+    refuses a field link on a site-scope content type over REST, so a recreated one
+    would be empty.
 
     Args:
         source_web: The web the migration reads structure from.
         target_web: The web the columns are registered on.
         list_id_map: Normalized source list id -> target list id, for a lookup
-            column (see :func:`rewrite_lookup_schema`).
+            column.
     """
     report = WebScopeProvisionReport()
     target_names = set(_web_scope_columns(target_web))
+    definitions: List[Field] = []
     for name in _web_scope_columns(source_web):
         if name in target_names:
             report.present.append(name)
             continue
-        _provision_web_column(source_web, target_web, name, list_id_map, report)
+        field = _web_field_definition(source_web, name)
+        if field is None:
+            report.skipped.append(f"web column '{name}' was not recreated: it could not be read")
+            continue
+        definitions.append(field)
+
+    refusals = target_web.fields.ensure_columns(definitions, list_id_map=list_id_map)
+    attempted: List[str] = []
+    for field in definitions:
+        name = field.internal_name or ""
+        if name in refusals:
+            report.skipped.append(f"web column '{name}' was not recreated: {refusals[name]}")
+        else:
+            attempted.append(name)
+    if not attempted:
+        return report
+
+    # The create is queued, so one execute submits them all; what the web carries
+    # afterwards is what decides -- a create the service refused may still have
+    # registered the column.
+    try:
+        target_web.execute_query()
+    except Exception as e:  # noqa: BLE001 — verified by presence below instead
+        logger.debug("web-scope column creates raised: %s", e)
+    present = set(_web_scope_columns(target_web))
+    for name in attempted:
+        if name in present:
+            report.created.append(name)
+        else:
+            report.failed[name] = "the column is not on the web after the create"
     return report

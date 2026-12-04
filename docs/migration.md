@@ -1013,15 +1013,20 @@ guaranteed link failures.
   replay, and creates every source site column the target web lacks. Ordering is
   the point — a list's `Fields` collection includes the site columns it inherits,
   so the replayed list then *reuses* the web column instead of minting a second,
-  list-scoped copy of it. Each column is recreated from its source `SchemaXml`
-  (`SourceID`/`Version` stripped by `Field.schema_xml_for_copy`, because
-  SharePoint rejects a copied origin header), a lookup is repointed at the target
-  list, and a managed-metadata column goes through `TaxonomyField.create` so it
-  binds the *target* web's hidden taxonomy list and note field instead of the
-  source's. The create is verified by presence afterwards: SharePoint Online
-  registers the column and *then* raises `SPFieldValidationException` ("The object
-  has been updated by another user since it was last fetched"), so the exception is
-  not evidence of failure. Re-running is a no-op (`already present`).
+  list-scoped copy of it. Both scopes hand their columns to the same verb,
+  `FieldCollection.ensure_columns`: a list's `fields` and a web's `fields` are the
+  same collection type, so a column is replayed the same way at either one. Each
+  column is created from its source `SchemaXml` (`SourceID`/`Version` stripped by
+  `Field.schema_xml_for_copy`, because SharePoint rejects a copied origin header),
+  a lookup is repointed at the target list — and reported rather than created
+  broken when that list is not part of the migration — and a managed-metadata
+  column goes through `TaxonomyField.create` so it binds the *target* web's hidden
+  taxonomy list and note field instead of the source's. Whatever is not created
+  comes back as `{internal name: why}`, which the resolver turns into warnings. The
+  create is verified by presence afterwards: SharePoint Online registers the
+  column and *then* raises `SPFieldValidationException` ("The object has been
+  updated by another user since it was last fetched"), so the exception is not
+  evidence of failure. Re-running is a no-op (`already present`).
 
   A **web-scope content type** is still not created. Content types are replayed
   per list, by name, description and group — SharePoint Online assigns the new
