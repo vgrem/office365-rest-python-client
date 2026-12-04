@@ -76,9 +76,7 @@ from office365.sharepoint.lists.definition import (
     ListDefinition,
     ViewDefinition,
 )
-from office365.sharepoint.lists.list import (
-    VALIDATION_SETTINGS,
-)
+from office365.sharepoint.lists.settings import VALIDATION_SETTINGS
 from office365.sharepoint.permissions import SiteLevel, site_access
 
 if TYPE_CHECKING:

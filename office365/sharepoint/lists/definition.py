@@ -28,20 +28,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE
 from office365.sharepoint.contenttypes.content_type import ContentType
 from office365.sharepoint.fields.field import Field
+from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.lists.base_type import is_document_library
+from office365.sharepoint.lists.settings import comparable_setting
 from office365.sharepoint.views.view import View
 
 if TYPE_CHECKING:
     from office365.sharepoint.client_context import ClientContext
     from office365.sharepoint.contenttypes.fieldlinks.field_link import FieldLink
 
-__all__ = ["CAPTURE_COLUMNS", "SNAPSHOT_VERSION", "ContentTypeDefinition", "ListDefinition", "ViewDefinition"]
+__all__ = [
+    "CAPTURE_COLUMNS",
+    "SNAPSHOT_VERSION",
+    "ColumnDelta",
+    "ContentTypeDefinition",
+    "DefinitionDiff",
+    "ListDefinition",
+    "SettingDelta",
+    "ViewDefinition",
+]
 
 #: The shape of a definition's JSON form. The mapping is anonymous on purpose -- a reader is
 #: the one place that knows which name is which member, and the dataclass is the shape -- so
@@ -145,6 +156,82 @@ class ViewDefinition:
         return cls(view=view, field_internal_names=[name for name in field_names if name])
 
 
+# --- what a definition has that another does not ------------------------------------
+
+
+@dataclass
+class ColumnDelta:
+    """A column the compared definition carries, but not as this one defines it.
+
+    A column absent from the other side is not a delta of this shape: there is nothing to
+    compare it against, so it is reported by name alone
+    (:attr:`DefinitionDiff.missing_columns`).
+    """
+
+    name: str
+    attributes: Dict[str, Tuple[object, object]] = dc_field(default_factory=dict)
+    formatting: bool = False
+
+
+@dataclass(frozen=True)
+class SettingDelta:
+    """One container setting the compared definition states differently."""
+
+    name: str
+    wanted: object
+    found: object
+
+
+@dataclass(frozen=True)
+class DefinitionDiff:
+    """What a definition has that another does not reproduce.
+
+    Facts, not sentences: a name, an attribute name, a value. How a difference is *reported* --
+    which line says what, what a missing column means for the migration -- belongs to the
+    caller, so one comparison serves a verifier, an evidence pack and a server-side gate alike.
+    """
+
+    missing_columns: Tuple[str, ...] = ()
+    column_differences: Tuple[ColumnDelta, ...] = ()
+    missing_content_types: Tuple[str, ...] = ()
+    missing_field_links: Tuple[Tuple[str, str], ...] = ()
+    missing_views: Tuple[str, ...] = ()
+    setting_differences: Tuple[SettingDelta, ...] = ()
+    view_formatting_differences: Tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        """Whether the compared definition reproduces every element of this one."""
+        return not (
+            self.missing_columns
+            or self.column_differences
+            or self.missing_content_types
+            or self.missing_field_links
+            or self.missing_views
+            or self.setting_differences
+            or self.view_formatting_differences
+        )
+
+
+def _attribute_differences(wanted: Field, found: Field, ignore: Iterable[str]) -> Dict[str, Tuple[object, object]]:
+    """The schema attributes two columns state differently, with both values.
+
+    ``ignore`` is the caller's: which attributes a comparison may disregard (the container and
+    server-assigned ones, which always differ across sites) is policy, not a fact about columns.
+    A schema that cannot be read on either side answers no difference -- an unreadable column is
+    the caller's to report, not an attribute-level mismatch.
+    """
+    expected = FieldSchema.comparable(wanted.schema_xml, ignore=ignore)
+    actual = FieldSchema.comparable(found.schema_xml, ignore=ignore)
+    if not expected or not actual:
+        return {}
+    return {
+        name: (expected.get(name), actual.get(name))
+        for name in sorted(set(expected) | set(actual))
+        if expected.get(name) != actual.get(name)
+    }
+
+
 @dataclass
 class ListDefinition:
     """A list's container metadata and the structure a replay reproduces.
@@ -170,6 +257,80 @@ class ListDefinition:
     def is_document_library(self) -> bool:
         """Whether the defined list is a document library, read off its ``BaseType``."""
         return is_document_library(self.base_type)
+
+    def diff(self, target: "ListDefinition", *, ignore: Iterable[str] = ()) -> DefinitionDiff:
+        """What this definition has that ``target`` does not reproduce.
+
+        The direction is source to target, and only that way: a target list carries built-in
+        columns, content types and views of its own, so an element found only there is not a
+        difference. An element present on both sides can still differ -- a required flag
+        dropped, a choice list truncated, a validation formula lost -- which is what
+        :class:`ColumnDelta` and :class:`SettingDelta` state.
+
+        Args:
+            target: The definition to compare against, ordinarily the same list on another site.
+            ignore: Schema attributes the column comparison disregards, handed to
+                :meth:`FieldSchema.comparable <office365.sharepoint.fields.schema.FieldSchema.comparable>`.
+                Which attributes always differ across sites is the caller's policy.
+        """
+        target_fields = {field.internal_name: field for field in target.fields if field.internal_name}
+        missing_columns: List[str] = []
+        column_differences: List[ColumnDelta] = []
+        for field in self.fields:
+            name = field.internal_name
+            if not name:
+                continue
+            counterpart = target_fields.get(name)
+            if counterpart is None:
+                missing_columns.append(name)
+                continue
+            attributes = _attribute_differences(field, counterpart, ignore)
+            formatting = field.custom_formatter != counterpart.custom_formatter
+            if attributes or formatting:
+                column_differences.append(ColumnDelta(name=name, attributes=attributes, formatting=formatting))
+
+        target_content_types = {item.content_type.name: item for item in target.content_types if item.content_type.name}
+        missing_content_types: List[str] = []
+        missing_field_links: List[Tuple[str, str]] = []
+        for item in self.content_types:
+            name = item.content_type.name
+            if not name:
+                continue
+            counterpart = target_content_types.get(name)
+            if counterpart is None:
+                missing_content_types.append(name)
+                continue
+            linked = set(counterpart.field_internal_names)
+            missing_field_links.extend((name, link) for link in item.field_internal_names if link not in linked)
+
+        target_views = {item.view.title: item for item in target.views if item.view.title}
+        missing_views: List[str] = []
+        view_formatting: List[str] = []
+        for item in self.views:
+            title = item.view.title
+            if not title:
+                continue
+            counterpart = target_views.get(title)
+            if counterpart is None:
+                missing_views.append(title)
+            elif item.view.custom_formatter != counterpart.view.custom_formatter:
+                view_formatting.append(title)
+
+        setting_differences = [
+            SettingDelta(name=name, wanted=value, found=target.settings.get(name))
+            for name, value in self.settings.items()
+            if comparable_setting(name, value) != comparable_setting(name, target.settings.get(name))
+        ]
+
+        return DefinitionDiff(
+            missing_columns=tuple(sorted(missing_columns)),
+            column_differences=tuple(column_differences),
+            missing_content_types=tuple(sorted(missing_content_types)),
+            missing_field_links=tuple(sorted(missing_field_links)),
+            missing_views=tuple(sorted(missing_views)),
+            setting_differences=tuple(setting_differences),
+            view_formatting_differences=tuple(view_formatting),
+        )
 
     def to_dict(self) -> JsonObject:
         """The definition's JSON form: this class's own members, and each model's document."""

@@ -1132,8 +1132,8 @@ The snapshot also carries the list's own policy — `EnableVersioning`,
 `EnableAttachments`, `ReadSecurity`, `WriteSecurity`, `ValidationFormula` /
 `ValidationMessage`, plus `EnableMinorVersions`,
 `MajorWithMinorVersionsLimit` and `ForceCheckout` on a document library — and
-provisioning replays it as per-property `MERGE` requests — the differing ones
-together in one `$batch`. Four details are worth knowing, all live-verified:
+provisioning replays it as **one entity update**: every differing property is set on a single
+`List` handle and written with one `MERGE`. Four details are worth knowing, all live-verified:
 
 - **Only differing settings are written.** The target's current values are read
   first (one `GET`), so a list created from the same template — which already
@@ -1154,11 +1154,11 @@ together in one `$batch`. Four details are worth knowing, all live-verified:
 - **A setting the list cannot accept is a warning, not a failure.** A plain list
   rejects minor versions, their limit and required check-out (`The list does not
   support minor versioning.`), which is why those three are captured and applied
-  only for a document library. The differing settings go out in **one** `$batch`
-  rather than one request each; because a change set is atomic, a refusal makes
-  the whole write fall back to sending them one by one through their own handles,
-  so one rejection still cannot leak into the next and cannot leave a
-  half-configured list behind a `200` per survivor.
+  only for a document library. The differing settings go out in **one** update rather
+  than one request each; because that write is a single change, a refusal makes the
+  whole of it fall back to sending them one by one through their own handles, so one
+  rejection still cannot leak into the next and cannot leave a half-configured list
+  behind a `200` per survivor.
 
 The server canonicalizes a validation formula (`=IF([Title]="",FALSE,TRUE)` reads
 back as `=IF(Title="",FALSE,TRUE)`), so `verify_list_structure` compares it with
@@ -1166,18 +1166,13 @@ whitespace and brackets stripped and reports any other difference as a
 `settings_mismatch`.
 
 All twelve names are declared on `List` by the model — `TypeSchema.of(List)` answers
-each of them, and none is read-only — so the vocabulary is the library's. The three
-verdicts *about* that vocabulary stay in this package, because each has exactly one
-reader and a keyword nobody else reads is a promise nothing keeps:
-
-| Fact | Reads it today | What would promote it into the library |
-|---|---|---|
-| Minor versions, their limit and required check-out exist only on a document library | `_LIBRARY_SETTING_NAMES` | a call that writes versioning itself, e.g. `ensure_list(versioning=...)` — it would need the same split, beside `is_document_library` |
-| A limit is only expressible while its flavour is on (`MajorVersionLimit` → `EnableVersioning`, `MajorWithMinorVersionsLimit` → `EnableMinorVersions`) | `_SETTING_DEPENDS_ON` | an `@odata(depends_on=...)` keyword, once a second reader exists — a preflight that reports a list's policy is the likely one |
-| A validation formula is rewritten on write | `comparable_setting` | a `@odata(compare=...)` for the member, which would apply the rule to every reader of the formula |
-
-Noting them here is what keeps the move a decision rather than a rediscovery: the
-trigger is a second reader, and until one exists the seam is this module.
+each of them, and none is read-only — so the vocabulary is the library's, and it lives
+in `office365/sharepoint/lists/settings.py` beside the definition it describes:
+`SETTING_ORDER`, `VALIDATION_SETTINGS`, `LIBRARY_ONLY_SETTINGS`, `SETTING_DEPENDS_ON`
+and `comparable_setting`. The module's docstring is the reason it is a module: which
+settings a definition consists of is a fact about the definition, read by
+`List.definition`, `List.ensure_settings` and `ListDefinition.diff` alike — and the
+last of those cannot reach into `list.py`, which imports it.
 
 ### Site settings
 
@@ -2131,6 +2126,14 @@ are ignored — the owning list id, a lookup's target list, a taxonomy column's
 hidden note list, the column id and its storage column/ordinal — because a faithful
 re-create legitimately changes those. A formula is compared with brackets and
 whitespace stripped, the form its own read-back takes.
+
+The comparison itself is the definition's own answer —
+`ListDefinition.diff(target, ignore=…)` — which states facts: a column the target
+lacks, an attribute a shared one sets differently with both values, a content type's
+link that was not attached, a view's missing formatting. `compare_list_structures`
+and the report on top of it only put those facts into lines, so a verifier, an
+evidence pack and a server-side gate can share one comparison without sharing one
+wording.
 
 ### Verifying site settings
 

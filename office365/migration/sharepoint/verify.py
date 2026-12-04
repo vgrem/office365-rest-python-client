@@ -23,10 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from office365.migration.sharepoint.structure import SCHEMA_ATTRIBUTE_NOISE
-from office365.sharepoint.fields.field import Field
-from office365.sharepoint.fields.schema import FieldSchema
-from office365.sharepoint.lists.definition import ListDefinition
-from office365.sharepoint.lists.list import comparable_setting
+from office365.sharepoint.lists.definition import DefinitionDiff, ListDefinition
 
 if TYPE_CHECKING:
     from office365.sharepoint.lists.list import List as SPList
@@ -34,21 +31,18 @@ if TYPE_CHECKING:
 __all__ = ["StructureReport", "compare_list_structures", "verify_list_structure"]
 
 
-def _column_mismatches(source: Field, target: Field) -> list[str]:
-    """Attribute-level differences between a source column and its target twin.
+def _column_mismatches(differences: DefinitionDiff) -> list[str]:
+    """Name each attribute a shared column states differently, and both values.
 
     A column present on both lists can still differ in policy — a required flag
     dropped, a choice list truncated, a validation formula lost — and comparing
     columns by name alone would report that list as ``OK``.
     """
-    expected = FieldSchema.comparable(source.schema_xml, ignore=SCHEMA_ATTRIBUTE_NOISE)
-    actual = FieldSchema.comparable(target.schema_xml, ignore=SCHEMA_ATTRIBUTE_NOISE)
-    if not expected or not actual:
-        return []  # unreadable schema on either side: reported as missing/unknown, not as a difference
     return [
-        f"{source.internal_name}: {name} source={expected.get(name)!r}, target={actual.get(name)!r}"
-        for name in sorted(set(expected) | set(actual))
-        if expected.get(name) != actual.get(name)
+        f"{delta.name}: "
+        + ", ".join(f"{name} source={wanted!r}, target={found!r}" for name, (wanted, found) in delta.attributes.items())
+        for delta in differences.column_differences
+        if delta.attributes
     ]
 
 
@@ -125,64 +119,28 @@ def compare_list_structures(
     target: ListDefinition,
     list_title: str | None = None,
 ) -> StructureReport:
-    """Compare two already-captured :class:`ListDefinition` snapshots."""
+    """Compare two already-captured :class:`ListDefinition` snapshots.
+
+    Which elements a target is missing, and which of the shared ones it states differently, is
+    :meth:`ListDefinition.diff <office365.sharepoint.lists.definition.ListDefinition.diff>`'s
+    answer; this function only puts the difference into the lines a report is made of.
+    """
+    differences = source.diff(target, ignore=SCHEMA_ATTRIBUTE_NOISE)
     report = StructureReport(list_title=list_title or source.title or "")
-
-    target_by_name = {column.internal_name: column for column in target.fields}
-    captured_columns = [column.internal_name for column in source.fields]
-    report.missing_columns = sorted(name for name in captured_columns if name and name not in target_by_name)
-    for column in source.fields:
-        counterpart = target_by_name.get(column.internal_name)
-        if counterpart is not None:
-            report.column_mismatches.extend(_column_mismatches(column, counterpart))
-    report.column_mismatches.sort()
-
-    target_content_types = {
-        definition.content_type.name for definition in target.content_types if definition.content_type.name
-    }
-    captured_content_types = [definition.content_type.name for definition in source.content_types]
-    report.missing_content_types = sorted(
-        name for name in captured_content_types if name and name not in target_content_types
+    report.missing_columns = list(differences.missing_columns)
+    report.column_mismatches = sorted(_column_mismatches(differences))
+    report.missing_content_types = list(differences.missing_content_types)
+    report.missing_views = list(differences.missing_views)
+    report.missing_field_links = sorted(f"{name}: {link}" for name, link in differences.missing_field_links)
+    report.settings_mismatches = sorted(
+        f"{delta.name}: source={delta.wanted!r}, target={delta.found!r}" for delta in differences.setting_differences
     )
-
-    target_views = {definition.view.title for definition in target.views if definition.view.title}
-    captured_views = [definition.view.title for definition in source.views]
-    report.missing_views = sorted(name for name in captured_views if name and name not in target_views)
-
-    target_links = {
-        definition.content_type.name: set(definition.field_internal_names)
-        for definition in target.content_types
-        if definition.content_type.name
-    }
-    for definition in source.content_types:
-        if not definition.content_type.name:
-            continue
-        existing = target_links.get(definition.content_type.name)
-        if existing is None:
-            continue  # the whole content type is already reported as missing
-        for internal_name in definition.field_internal_names:
-            if internal_name not in existing:
-                report.missing_field_links.append(f"{definition.content_type.name}: {internal_name}")
-    report.missing_field_links.sort()
-
-    for column in source.fields:
-        counterpart = target_by_name.get(column.internal_name)
-        if counterpart is not None and column.custom_formatter != counterpart.custom_formatter:
-            report.formatting_mismatches.append(f"column {column.internal_name}: its formatting JSON differs")
-    target_views_by_title = {
-        definition.view.title: definition.view for definition in target.views if definition.view.title
-    }
-    for definition in source.views:
-        title = definition.view.title
-        counterpart = target_views_by_title.get(title) if title else None
-        if counterpart is not None and definition.view.custom_formatter != counterpart.custom_formatter:
-            report.formatting_mismatches.append(f"view {title}: its formatting JSON differs")
-    report.formatting_mismatches.sort()
-
-    for name, value in source.settings.items():
-        target_value = target.settings.get(name)
-        if comparable_setting(name, target_value) != comparable_setting(name, value):
-            report.settings_mismatches.append(f"{name}: source={value!r}, target={target_value!r}")
-    report.settings_mismatches.sort()
-
+    report.formatting_mismatches = sorted(
+        [
+            f"column {delta.name}: its formatting JSON differs"
+            for delta in differences.column_differences
+            if delta.formatting
+        ]
+        + [f"view {title}: its formatting JSON differs" for title in differences.view_formatting_differences]
+    )
     return report

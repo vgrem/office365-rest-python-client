@@ -46,6 +46,7 @@ from office365.migration.sharepoint import structure as structure_module
 from office365.migration.sharepoint.assessor import _ITEM_SCAN_SELECT, _UNIQUE_ITEM_SCAN_SELECT
 from office365.migration.sharepoint.scanners import fields as field_scan
 from office365.migration.sharepoint.scanners import lookup as lookup_scan
+from office365.migration.sharepoint.verify import compare_list_structures
 from office365.runtime.client_runtime_context import ClientRuntimeContext
 from office365.runtime.converters.json_file import record_to_json
 from office365.runtime.http.request_options import RequestOptions
@@ -67,13 +68,13 @@ from office365.sharepoint.lists.definition import (
     ListDefinition,
     ViewDefinition,
 )
-from office365.sharepoint.lists.list import (
+from office365.sharepoint.lists.list import List as SPList
+from office365.sharepoint.lists.settings import (
     LIBRARY_ONLY_SETTINGS,
     SETTING_DEPENDS_ON,
     SETTING_ORDER,
     VALIDATION_SETTINGS,
 )
-from office365.sharepoint.lists.list import List as SPList
 from office365.sharepoint.views.view import View
 
 # --- what a portable export is --------------------------------------------------------
@@ -542,6 +543,102 @@ def test_a_snapshot_an_older_reader_wrote_is_refused():
     """Version 1 spelled its definitions by hand, so reading it as a document would lie."""
     with pytest.raises(ValueError, match="version 1 stores"):
         ListDefinition.from_dict({"version": 1, "fields": []}, offline_sharepoint_context())
+
+
+# --- what a target is missing from a definition --------------------------------------
+
+
+def _with_client_and_project() -> ListDefinition:
+    """A definition carrying two columns, one content type link and one view column."""
+    definition = _captured_snapshot()
+    definition.fields.append(
+        Field(definition.fields[0].context).hydrate(
+            {
+                "InternalName": "Project",
+                "TypeAsString": "Text",
+                "SchemaXml": '<Field Type="Text" Name="Project"/>',
+            }
+        )
+    )
+    return definition
+
+
+def test_a_column_the_target_lacks_is_named_and_a_shared_one_is_compared():
+    """A target missing a column and stating another differently is two findings, not one."""
+    source = _with_client_and_project()
+    target = _captured_snapshot()
+    target.fields[0].set_property("SchemaXml", '<Field Type="Text" Name="Client" Required="TRUE"/>')
+
+    differences = source.diff(target)
+
+    assert differences.missing_columns == ("Project",)
+    assert [delta.name for delta in differences.column_differences] == ["Client"]
+    assert differences.column_differences[0].attributes == {"attribute Required": (None, "TRUE")}
+    assert not differences.ok
+
+
+def test_a_definition_is_reproduced_by_itself():
+    """Every element present and every value equal: nothing to report, in either field order."""
+    definition = _with_client_and_project()
+
+    assert definition.diff(definition).ok
+
+
+def test_the_content_type_links_and_views_a_target_is_missing_are_named_by_owner():
+    """A link is reported against the content type it belongs to, a view by its title."""
+    source = _with_client_and_project()
+    source.content_types[0].field_internal_names = ["Client", "Project"]
+    target = _captured_snapshot()
+
+    differences = source.diff(target)
+
+    assert differences.missing_field_links == (("Contoso Doc", "Project"),)
+    assert differences.missing_content_types == ()
+    assert differences.missing_views == ()
+
+
+def test_a_target_that_dropped_a_content_type_and_a_view_names_both():
+    """What is absent has no twin to compare against, so it is reported by name alone."""
+    source = _with_client_and_project()
+    target = _captured_snapshot()
+    target.content_types.clear()
+    target.views.clear()
+
+    differences = source.diff(target)
+
+    assert differences.missing_content_types == ("Contoso Doc",)
+    assert differences.missing_views == ("All Items",)
+    # The link belongs to the content type that is already reported as missing, not to a second finding.
+    assert differences.missing_field_links == ()
+
+
+def test_a_validation_formula_is_compared_the_way_the_service_reads_it_back():
+    """The service re-spells a formula, so only a real change is a difference."""
+    source = _captured_snapshot()
+    source.settings["ValidationFormula"] = '=[Client]&","'
+    target = _captured_snapshot()
+    target.settings["ValidationFormula"] = '= [Client]&","'
+
+    assert source.diff(target).setting_differences == ()
+
+    target.settings["ValidationFormula"] = '=[Project]&","'
+    (difference,) = source.diff(target).setting_differences
+    assert difference.name == "ValidationFormula"
+    assert difference.wanted == '=[Client]&","'
+    assert difference.found == '=[Project]&","'
+
+
+def test_a_verification_report_names_both_values_of_an_attribute_that_differs():
+    """The comparison is facts; the report is the sentence a person reads."""
+    source = _captured_snapshot()
+    target = _captured_snapshot()
+    target.fields[0].set_property("SchemaXml", '<Field Type="Text" Name="Client" Required="TRUE"/>')
+
+    report = compare_list_structures(source, target)
+
+    assert not report.ok
+    assert report.column_mismatches == ["Client: attribute Required source=None, target='TRUE'"]
+    assert report.summary().startswith("MISMATCH | Docs | columns: 0")
 
 
 # --- what a recreated content type is addressed by ------------------------------------
