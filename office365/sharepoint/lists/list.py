@@ -949,8 +949,8 @@ class List(SecurableObject):
         definition.fields = [field for field in loaded_fields if field.is_user_defined]
         replayable = {field.internal_name for field in definition.fields if field.internal_name}
 
-        for content_type in self.content_types.get().execute_query():
-            if content_type.hidden or not content_type.string_id:
+        for content_type in self.content_types.get().execute_query().visible:
+            if not content_type.string_id:
                 continue
             links = content_type.field_links.get().execute_query()
             definition.content_types.append(ContentTypeDefinition.from_content_type(content_type, links, replayable))

@@ -521,8 +521,13 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
 #: ``provenance`` facet.
 _WEB_FIELD_SELECT = list(TypeSchema.of(Field).columns_of_facet(PROVENANCE))
 
-#: Web content type properties needed to compare presence (ids are not preserved).
-_WEB_CONTENT_TYPE_SELECT = ["Name", "Hidden"]
+#: Web content type properties needed to compare presence (ids are not preserved): the name it
+#: answers to, and whether the platform hides it. Both roles are declared on the members, so a
+#: rename on ``ContentType`` reaches this projection.
+_WEB_CONTENT_TYPE_SELECT = [
+    *TypeSchema.of(ContentType).identities,
+    *TypeSchema.of(ContentType).columns_of_facet(PROVENANCE),
+]
 
 #: Names listed inline in a note before it is truncated.
 _MAX_WEB_SCOPE_NAMES = 5
@@ -559,9 +564,7 @@ def _web_scope_columns(web: Web) -> List[str]:
 def _web_scope_content_types(web: Web) -> List[str]:
     """The content type names registered on ``web`` (one projected GET)."""
     loaded = web.content_types.select(_WEB_CONTENT_TYPE_SELECT).get().execute_query()
-    return sorted(
-        {content_type.name for content_type in loaded if content_type.name and content_type.hidden is not True}
-    )
+    return sorted({content_type.name for content_type in loaded.visible if content_type.name})
 
 
 def compare_web_scope_structure(source_web: Web, target_web: Web) -> WebScopeStructure:

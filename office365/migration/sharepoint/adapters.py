@@ -843,10 +843,10 @@ class SharePointListSource(DataSource):
         self.warnings.append(f"excluded Managed Metadata column(s): {', '.join(sorted(taxonomy)) or 'none'}")
         columns = ["Id"]
         for field in fields:
-            internal_name = getattr(field, "internal_name", None)
+            internal_name = field.internal_name
             if not internal_name or internal_name in taxonomy or internal_name in columns:
                 continue
-            if internal_name.startswith("_") or getattr(field, "hidden", False):
+            if internal_name.startswith("_") or field.hidden:
                 continue  # hidden/system metadata — not safe to project
             if internal_name in SYSTEM_FIELD_NAMES:
                 continue

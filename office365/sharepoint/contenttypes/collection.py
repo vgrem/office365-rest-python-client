@@ -36,6 +36,17 @@ class ContentTypeCollection(EntityCollection[ContentType]):
             if (name := content_type.name) and (string_id := content_type.string_id)
         }
 
+    @property
+    def visible(self) -> list[ContentType]:
+        """The content types the collection shows, in the order it carries them.
+
+        The service marks the content types it injects ``Hidden``; what a person can
+        actually pick is the rest. A projection of what is already loaded, so it sends
+        nothing: reading the collection is :meth:`get`, and running that request is the
+        caller's ``execute_query()``.
+        """
+        return [content_type for content_type in self if content_type.hidden is not True]
+
     def find_by_name(self, name: str, *, required: bool = False) -> ContentType:
         """Look up the content type with the given name from the collection.
 
