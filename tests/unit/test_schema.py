@@ -50,7 +50,10 @@ from office365.runtime.types.odata_property import odata
 from office365.security.labels.retention.collection import RetentionLabelCollection
 from office365.security.triggertypes.collection import RetentionEventTypeCollection
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
-from office365.sharepoint.fields.field import Field
+from office365.sharepoint.fields.column_kind import ColumnKind
+from office365.sharepoint.fields.field import CHOICE_FIELD_TYPES, Field
+from office365.sharepoint.fields.item_schema import ItemSchema, TaxonomyColumn
+from office365.sharepoint.fields.lookup import FieldLookup
 from office365.sharepoint.fields.schema import FieldSchema, formula_comparable
 from office365.sharepoint.files.system_object_type import FileSystemObjectType
 from office365.sharepoint.listitems.listitem import ListItem
@@ -59,6 +62,8 @@ from office365.sharepoint.navigation.navigation import Navigation
 from office365.sharepoint.navigation.nodes.node import NavigationNode
 from office365.sharepoint.publishing.pages.page import SitePage
 from office365.sharepoint.webs.web import Web
+
+from tests._scripted_transport import sharepoint
 
 #: A node exactly as SharePoint spells one (probed live: ``$select`` of the declared columns
 #: returns these nine keys and nothing else).
@@ -439,6 +444,91 @@ def test_a_derived_content_type_is_not_a_base_one() -> None:
     assert not is_custom_content_type_id("0x0101")  # Document
     assert not is_custom_content_type_id(None)
     assert is_custom_content_type_id("0x0101009D1CB255DA76424F860D91F20E6C4118")  # Site Page
+
+
+# --- what kind of column a field declares ---------------------------------------------
+
+_NOTE_FIELD_ID = "{11111111-1111-1111-1111-111111111111}"
+_LIST_ID = "22222222-2222-2222-2222-222222222222"  # the canonical spelling; the rows braced it
+
+
+def _columns(*rows: Dict[str, object]) -> list[Field]:
+    """The columns of a list, read from a scripted response.
+
+    Each row is spelled the way the service spells it and goes through a real
+    ``FieldCollection``, which is what picks the typed class a column's kind reads its two
+    extra facts from.
+    """
+    context, _ = sharepoint([{"d": {"results": list(rows)}}])
+    return context.web.lists.get_by_title("Docs").fields.select(Field.scan_columns()).get().execute_query()
+
+
+@pytest.mark.parametrize(
+    "row, expected",
+    [
+        ({"InternalName": "Title", "FieldTypeKind": 2, "TypeAsString": "Text"}, ColumnKind.SCALAR),
+        ({"InternalName": "Count", "FieldTypeKind": 9, "TypeAsString": "Number"}, ColumnKind.SCALAR),
+        ({"InternalName": "Due", "FieldTypeKind": 17, "TypeAsString": "Calculated"}, ColumnKind.SCALAR),
+        ({"InternalName": "Status", "FieldTypeKind": 6, "TypeAsString": "Choice"}, ColumnKind.CHOICE),
+        ({"InternalName": "Tags", "FieldTypeKind": 15, "TypeAsString": "MultiChoice"}, ColumnKind.MULTI_CHOICE),
+        (
+            {"InternalName": "Client", "FieldTypeKind": 7, "TypeAsString": "Lookup", "LookupList": f"{{{_LIST_ID}}}"},
+            ColumnKind.LOOKUP,
+        ),
+        ({"InternalName": "Owner", "FieldTypeKind": 20, "TypeAsString": "User"}, ColumnKind.USER),
+        (
+            {"InternalName": "Topics", "FieldTypeKind": 0, "TypeAsString": "TaxonomyFieldType"},
+            ColumnKind.TAXONOMY,
+        ),
+        (
+            {"InternalName": "Customer", "FieldTypeKind": 25, "TypeAsString": "BusinessData"},
+            ColumnKind.EXTERNAL,
+        ),
+        ({"InternalName": "Link", "FieldTypeKind": 11, "TypeAsString": "URL"}, ColumnKind.VALUE_OBJECT),
+    ],
+)
+def test_a_column_is_classified_by_what_it_holds(row: Dict[str, object], expected: ColumnKind) -> None:
+    """One closed answer per column, so a caller branches once instead of testing five
+    predicates in an order it has to remember -- and a calculated column is a scalar, because
+    what the wire carries for it is the computed string."""
+    (column,) = _columns(row)
+    assert column.kind is expected
+
+
+def test_a_specific_kind_wins_over_the_broader_one() -> None:
+    """A term column is written through a lookup's own class (``TaxonomyField`` extends
+    ``FieldLookup``), and a multi-choice carries a choice's option set; the specific answer
+    is the one a caller can act on."""
+    term, multi_choice = _columns(
+        {"InternalName": "Topics", "FieldTypeKind": 0, "TypeAsString": "TaxonomyFieldType"},
+        {"InternalName": "Tags", "FieldTypeKind": 15, "TypeAsString": "MultiChoice"},
+    )
+    assert isinstance(term, FieldLookup) and term.kind is ColumnKind.TAXONOMY
+    assert multi_choice.type_as_string in CHOICE_FIELD_TYPES and multi_choice.kind is ColumnKind.MULTI_CHOICE
+
+
+# --- the columns a list's items carry -------------------------------------------------
+
+
+def test_a_list_s_columns_are_joined_once_from_its_field_rows() -> None:
+    """What a caller writing a value has to know: the name it travels under, what it holds,
+    whether it holds many, and -- for a lookup or a term -- what resolving it again costs."""
+    client, no_list, topics, note = _columns(
+        {"InternalName": "Client", "FieldTypeKind": 7, "TypeAsString": "Lookup", "LookupList": f"{{{_LIST_ID}}}"},
+        {"InternalName": "NoList", "FieldTypeKind": 7, "TypeAsString": "Lookup", "LookupList": "not-a-guid"},
+        {
+            "Id": "{33333333-3333-3333-3333-333333333333}",
+            "InternalName": "Topics",
+            "FieldTypeKind": 0,
+            "TypeAsString": "TaxonomyFieldType",
+            "TextField": _NOTE_FIELD_ID,
+        },
+        {"Id": _NOTE_FIELD_ID, "InternalName": "Topics_0", "FieldTypeKind": 2, "TypeAsString": "Note"},
+    )
+    schema = ItemSchema.of([client, no_list, topics, note])
+    assert list(schema) == ["Client", "NoList", "Topics", "Topics_0"]
+    assert schema.lookup_targets(multi=False) == {"Client": _LIST_ID}  # ``NoList`` names no list
+    assert schema["Topics"] == TaxonomyColumn("Topics", ColumnKind.TAXONOMY, False, "Topics_0")
 
 
 # --- what a column's schema says ------------------------------------------------------

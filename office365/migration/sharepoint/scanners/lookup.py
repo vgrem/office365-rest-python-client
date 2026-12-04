@@ -18,11 +18,7 @@ class LookupColumnScanner(BaseScanner):
     category = "field"
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
-        lookups = [
-            field.internal_name or ""
-            for field in target.entity
-            if field.is_lookup or field.is_person or field.is_taxonomy
-        ]
+        lookups = [field.internal_name or "" for field in target.entity if field.kind.references]
         limit = self.options.limit("lookup_joins")
         if len(lookups) > limit.value:
             self.flag(

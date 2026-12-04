@@ -13,6 +13,7 @@ from office365.runtime.schema import TypeSchema
 from office365.runtime.types.odata_property import DEFINITION, PROVENANCE, odata
 from office365.sharepoint.entity import Entity
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
+from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.limits import Limits, limit
@@ -179,6 +180,44 @@ class Field(Entity):
         for typed in _field_variants():
             names |= set(TypeSchema.of(typed).columns)
         return sorted(names)
+
+    @property
+    def kind(self) -> ColumnKind:
+        """What this column holds, as one member of a closed set.
+
+        The predicates below each answer one question about a column, and a caller that
+        needs to know *how to write a value* has to ask several of them in a particular
+        order -- ``CHOICE_FIELD_TYPES`` holds both choice spellings, and a multi-choice
+        satisfies ``is_multi_valued`` as well -- then remember the result. This answers that
+        question once, for every column, in the order that gives the specific answer
+        before the general one:
+
+        * ``EXTERNAL`` first: a BCS column's values live in another system that a replay
+          cannot write, whatever else the column looks like.
+        * ``TAXONOMY`` before ``LOOKUP``: a term column's class extends ``FieldLookup``, and
+          its payload is a term id in a hidden note column, so a caller that asks *which
+          class* holds the value needs the term answer first.
+        * ``MULTI_CHOICE`` before ``CHOICE``: the same set of options, holding many.
+        * ``VALUE_OBJECT`` before ``SCALAR``: a hyperlink is a pair of strings, not a string.
+
+        Everything else is ``SCALAR``, including a calculated column: its computed value is
+        a plain string on the wire.
+        """
+        if self.is_external_data:
+            return ColumnKind.EXTERNAL
+        if self.is_taxonomy:
+            return ColumnKind.TAXONOMY
+        if self.is_person:
+            return ColumnKind.USER
+        if self.is_lookup:
+            return ColumnKind.LOOKUP
+        if self.is_multi_choice:
+            return ColumnKind.MULTI_CHOICE
+        if self.type_as_string in CHOICE_FIELD_TYPES:
+            return ColumnKind.CHOICE
+        if self.is_value_object:
+            return ColumnKind.VALUE_OBJECT
+        return ColumnKind.SCALAR
 
     @property
     def is_taxonomy(self) -> bool:
