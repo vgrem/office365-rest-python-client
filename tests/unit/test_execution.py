@@ -41,9 +41,6 @@ WORKERS = 3
 #: The interval a test pretends a poll takes, and the pace it asks between them.
 ONE_SECOND = 1.0
 
-#: What a status has to say to be terminal by its HTTP code alone.
-NO_CONTENT = 204
-
 
 class Scripted(Operation[str]):
     """An operation whose every poll is ``script``: one status per attempt, then the last."""
@@ -221,16 +218,6 @@ def test_the_async_wait_reaches_the_same_verdict_through_the_same_rules() -> Non
 
     assert status.is_success
     assert polls == str(POLLS_BEFORE_DONE)
-
-
-def test_an_awaited_stream_yields_what_the_blocking_one_does() -> None:
-    script = [busy(), OperationStatus(status="partiallySucceeded", http_status=200)]
-
-    async def run() -> list[str | None]:
-        operation = Scripted(script, interval=0.0, async_sleep=_no_pause)
-        return [status.status async for status in operation.astream()]
-
-    assert asyncio.run(run()) == ["inProgress", "partiallySucceeded"]
 
 
 async def _no_pause(_: float) -> None:

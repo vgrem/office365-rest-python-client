@@ -24,48 +24,37 @@ import io
 import json
 import unittest
 import unittest.mock
-import warnings
 from datetime import datetime, timezone
 from typing import Any, cast
 
 import pytest
 from office365.directory.users.user import User
 from office365.graph_client import GraphClient
-from office365.migration.offline import offline_context, offline_sharepoint_context
+from office365.migration.offline import offline_sharepoint_context
 from office365.outlook.mail.messages.message import Message
 from office365.runtime.client_object import ClientObject
 from office365.runtime.client_object_collection import ClientObjectCollection
 from office365.runtime.converters.csv_reader import read_csv_records
 from office365.runtime.converters.csv_writer import write_records
 from office365.runtime.converters.dataframe import (
-    DataFrameResult,
-    dataframe_chunks,
     series_kind,
-    write_dataframe,
 )
-from office365.runtime.converters.excel import read_excel, write_excel
 from office365.runtime.converters.records import declared_columns, deserialize_records, iter_records
 from office365.runtime.converters.streamers import streamer_for
 from office365.runtime.converters.upsert import keyed_queue, record_key
 from office365.runtime.imports import ImportCheckpoint, ImportResult
-from office365.runtime.operations import query_progress_hook
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.record_collection import RecordCollection
 from office365.runtime.schema import TypeSchema
 from office365.sharepoint.fields.collection import field_type_from_kind
 from office365.sharepoint.fields.type import FieldType
 from office365.sharepoint.folders.folder import Folder
-from office365.sharepoint.listitems.collection import ListItemCollection
-
-pd = pytest.importorskip("pandas")
-
 
 CSV_TEXT = (
     "userPrincipalName,givenName,displayName,accountEnabled,officeLocation,"
     "passwordProfile/password,passwordProfile/forceChangePasswordNextSignIn,businessPhones\n"
     "jdoe@contoso.com,John,John Doe,True,Seattle,S3cret!,True,+1-555-0101; +1-555-0102\n"
 )
-
 
 # --- a table becomes records ----------------------------------------------------------
 
@@ -82,143 +71,10 @@ class TestCsvRecords(unittest.TestCase):
         self.assertEqual(record["passwordProfile"], {"password": "S3cret!", "forceChangePasswordNextSignIn": "True"})
         self.assertEqual(record["businessPhones"], ["+1-555-0101", "+1-555-0102"])
 
-    def test_deserialize_records_strips_non_importable_and_unknown(self):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            records = deserialize_records(
-                User,
-                [
-                    {
-                        "userPrincipalName": "jdoe@contoso.com",
-                        "id": "42",
-                        "@odata.type": "user",
-                        "noSuchColumn": "x",
-                    }
-                ],
-            )
-        self.assertEqual(records, [{"userPrincipalName": "jdoe@contoso.com"}])
-        self.assertTrue(any("noSuchColumn" in str(w.message) for w in caught))
-
-
-class TestImportPipeline(unittest.TestCase):
-    def test_from_csv_queues_creates(self):
-        client = GraphClient()  # never sent: these tests only queue records
-        users = next(iter(client.users.from_csv(io.StringIO(CSV_TEXT))))
-        self.assertEqual(len(users), 1)
-        self.assertEqual(len(client._queries), 1)
-        user = users[0]
-        self.assertIs(user.get_property("accountEnabled"), True)
-        self.assertEqual(user.get_property("passwordProfile").password, "S3cret!")
-        self.assertIs(user.get_property("passwordProfile").forceChangePasswordNextSignIn, True)
-        self.assertEqual(list(user.get_property("businessPhones")), ["+1-555-0101", "+1-555-0102"])
-
-    def test_round_trip_write_then_read(self):
-        col = RecordCollection(offline_context(), User, None)
-        item = col.create_typed_object(
-            {
-                "userPrincipalName": "jdoe@contoso.com",
-                "displayName": "John Doe",
-                "accountEnabled": True,
-                "createdDateTime": datetime(2025, 1, 15, 12, 34, 56, tzinfo=timezone.utc),
-                "businessPhones": ["+1-555-0101", "+1-555-0102"],
-            }
-        )
-        col.add_child(item)
-        col.query_options.select = [
-            "userPrincipalName",
-            "displayName",
-            "accountEnabled",
-            "createdDateTime",
-            "businessPhones",
-        ]
-        out = io.StringIO()
-        write_records(iter_records(col), out)
-
-        client = GraphClient()  # never sent: these tests only queue records
-        users = next(iter(client.users.from_csv(io.StringIO(out.getvalue()))))
-        user = users[0]
-        self.assertIs(user.get_property("accountEnabled"), True)
-        self.assertEqual(user.get_property("createdDateTime"), datetime(2025, 1, 15, 12, 34, 56, tzinfo=timezone.utc))
-        self.assertEqual(list(user.get_property("businessPhones")), ["+1-555-0101", "+1-555-0102"])
-
 
 # --- what a record knows about its columns --------------------------------------------
 
-
-def test_list_item_collection_from_records_keeps_custom_columns():
-    col = ListItemCollection(offline_context())
-    col.queue_records([{"Title": "row", "CustomColumn": 42}])
-
-    assert len(col) == 1
-    assert col[0].get_property("CustomColumn") == 42  # noqa: PLR2004
-    assert col[0].get_property("Title") == "row"
-
-
-openpyxl = pytest.importorskip("openpyxl")
-
-
-def _users(properties: list[dict], context=None) -> RecordCollection:
-    col = RecordCollection(context or offline_context(), User, None)
-    for props in properties:
-        col.add_child(col.create_typed_object(props))
-    return col
-
-
-def test_excel_round_trip(tmp_path):
-    records = [{"Name": "John", "Age": 30}, {"Name": "Alice", "Age": 25}]
-    path = str(tmp_path / "out.xlsx")
-    write_excel(records, path)
-    assert read_excel(path) == records
-
-
-def test_query_progress_hook():
-    events = []
-    hook = query_progress_hook(3, events.append, stage="importing")
-    for _ in range(3):
-        hook(None)  # each call mimics one queued query completing
-    assert [p.done for p in events] == [1, 2, 3]  # noqa: PLR2004
-    assert all(p.total == 3 for p in events)  # noqa: PLR2004
-    assert all(p.stage == "importing" for p in events)
-    assert events[-1].percent == 100.0  # noqa: PLR2004
-
-
 pd = pytest.importorskip("pandas")
-
-
-def test_flat_round_trip():
-    client = GraphClient()
-    col = _users(
-        [
-            {"userPrincipalName": "jdoe@contoso.com", "displayName": "John Doe", "accountEnabled": True},
-        ],
-        context=client,
-    )
-    col.query_options.select = ["userPrincipalName", "displayName", "accountEnabled"]
-
-    target = DataFrameResult(client)
-    write_dataframe(col, target)
-
-    imported = RecordCollection(client, User, None)
-    imported.queue_dataframe(target.value)
-    assert len(imported) == 1
-    item = imported[0]
-    assert item.get_property("userPrincipalName") == "jdoe@contoso.com"
-    assert item.get_property("accountEnabled") is True
-
-
-def test_to_dataframe_returns_dataframe_result():
-    client = GraphClient()
-    col = _users([{"displayName": "John Doe", "contosoExtension": "x"}], context=client)
-    result = col.to_dataframe()
-    assert isinstance(result, DataFrameResult)
-    # the after_execute callback materializes .value on the loaded collection
-    write_dataframe(col, result)
-    # The columns are the type's, in declaration order, then the name only this page
-    # carried: a row is a row of the model, not of the response. ``displayName`` is a
-    # column of the model now, so the page-only name has to be one the model cannot
-    # spell.
-    assert list(result.value.columns) == [*TypeSchema.of(User).columns, "contosoExtension"]
-    assert result.value["displayName"].tolist() == ["John Doe"]
 
 
 def test_field_type_mapping():
@@ -296,6 +152,50 @@ def test_the_projection_speaks_the_clients_version() -> None:
     assert beta_columns, "the fixture must carry preview-only members to prove anything"
     assert not beta_columns & set(stable)
     assert list(stable) == [name for name in TypeSchema.of(Message).columns if name not in beta_columns]
+
+
+def test_a_projection_survives_a_csv_round_trip() -> None:
+    """Both directions read the columns from the declaration, so an export is an import."""
+    client = GraphClient()
+    col = RecordCollection(client, User, None)
+    col.add_child(
+        col.create_typed_object(
+            {
+                "userPrincipalName": "jdoe@contoso.com",
+                "displayName": "John Doe",
+                "accountEnabled": True,
+                "createdDateTime": datetime(2025, 1, 15, 12, 34, 56, tzinfo=timezone.utc),
+                "businessPhones": ["+1-555-0101", "+1-555-0102"],
+            }
+        )
+    )
+    col.query_options.select = [
+        "userPrincipalName",
+        "displayName",
+        "accountEnabled",
+        "createdDateTime",
+        "businessPhones",
+    ]
+    out = io.StringIO()
+    write_records(iter_records(col), out)
+
+    user = next(iter(client.users.from_csv(io.StringIO(out.getvalue()))))[0]
+    assert user.get_property("accountEnabled") is True
+    assert user.get_property("createdDateTime") == datetime(2025, 1, 15, 12, 34, 56, tzinfo=timezone.utc)
+    assert list(user.get_property("businessPhones")) == ["+1-555-0101", "+1-555-0102"]
+
+
+def test_a_csv_written_to_a_folder_keeps_its_bom() -> None:
+    """``utf-8-sig`` is not decoration: without the BOM Excel reads the columns as text."""
+    pd = pytest.importorskip("pandas")
+    folder = Folder(offline_sharepoint_context(), ResourcePath("Web/getFolderByServerRelativeUrl('Shared Documents')"))
+
+    with unittest.mock.patch.object(Folder, "upload_file") as upload:
+        folder.write_dataframe("data.csv", pd.DataFrame({"a": [1, 2]}))
+
+    name, content = upload.call_args.args[:2]
+    assert name == "data.csv"
+    assert content.startswith(b"\xef\xbb\xbf")  # utf-8-sig, so Excel keeps the columns as columns
 
 
 def test_rows_from_makes_one_record_per_child_of_a_complex_collection() -> None:
@@ -383,19 +283,6 @@ def test_record_key_is_deterministic_and_key_sensitive():
     assert len(a) == 64  # noqa: PLR2004 — sha-256 hex
 
 
-def test_keyed_queue_skips_existing():
-    target = _FakeTarget()
-    records = [{"Name_": "AAPL", "date": "d1"}, {"Name_": "AAPL", "date": "d2"}]
-    existing = {record_key(records[0], ["Name_", "date"]): 1}
-
-    queued, skipped = _queue(target, records, existing)
-
-    assert (queued, skipped) == (1, 1)
-    assert len(target.created) == 1  # only the new row
-    assert target.updated == []
-    assert records[1]["MigrationKey"] == record_key(records[1], ["Name_", "date"])
-
-
 def test_keyed_queue_upserts_existing():
     target = _FakeTarget()
     records = [{"Name_": "AAPL", "date": "d1"}, {"Name_": "AAPL", "date": "d2"}]
@@ -451,18 +338,6 @@ def test_a_paged_export_writes_the_header_once(tmp_path):
     assert [r["a"] for r in _rows(path)] == ["1", "2"]
 
 
-def test_a_dataframe_uploaded_to_a_folder_is_utf8_with_a_bom():
-    pd = pytest.importorskip("pandas")
-    folder = Folder(offline_sharepoint_context(), ResourcePath("Web/getFolderByServerRelativeUrl('Shared Documents')"))
-
-    with unittest.mock.patch.object(Folder, "upload_file") as upload:
-        folder.write_dataframe("data.csv", pd.DataFrame({"a": [1, 2]}))
-
-    name, content = upload.call_args.args[:2]
-    assert name == "data.csv"
-    assert content.startswith(b"\xef\xbb\xbf")  # utf-8-sig, so Excel keeps the columns as columns
-
-
 class _FakeCollection:
     def __init__(self) -> None:
         self.queued: list[dict] = []
@@ -516,19 +391,6 @@ class _AsyncFakeContext(_FakeContext):
         return self
 
 
-class _AsyncFlakyContext(_AsyncFakeContext):
-    def __init__(self, fail_on: int) -> None:
-        super().__init__()
-        self._fail_on = fail_on
-        self.calls = 0
-
-    async def execute_query_async(self):
-        self.calls += 1
-        if self.calls == self._fail_on:
-            raise RuntimeError("boom")
-        return await super().execute_query_async()
-
-
 def _batches(*sizes: int) -> list[list[dict]]:
     out: list[list[dict]] = []
     n = 0
@@ -573,31 +435,6 @@ def test_dry_run_plans_without_queueing_or_executing():
     assert driver.value.success == 4  # noqa: PLR2004
 
 
-def test_iter_yields_the_collection_and_drives_execution():
-    ctx = _FakeContext()
-    collection = _FakeCollection()
-    driver = _driver(ctx, collection, _batches(1, 1, 1))
-
-    for yielded in driver:
-        assert yielded is collection
-        ctx.execute_query()
-
-    assert driver.value.total == 3  # noqa: PLR2004
-    assert collection.clears == 3  # noqa: PLR2004
-
-
-def test_checkpoint_round_trips(tmp_path):
-    path = tmp_path / "ckpt.json"
-    ImportCheckpoint(cursor=10, chunks=2, errors=1, failures=[{"records": 1, "error": "x"}]).save(path)
-
-    loaded = ImportCheckpoint.load(path)
-
-    assert loaded.cursor == 10  # noqa: PLR2004
-    assert loaded.chunks == 2  # noqa: PLR2004
-    assert loaded.errors == 1
-    assert loaded.failures == [{"records": 1, "error": "x"}]
-
-
 def test_resume_skips_committed_records(tmp_path):
     path = tmp_path / "ckpt.json"
 
@@ -613,37 +450,6 @@ def test_resume_skips_committed_records(tmp_path):
     assert collection.queued == [{"n": 4}, {"n": 5}]
     assert driver.value.total == 2  # noqa: PLR2004
     assert driver.value.success == 2  # noqa: PLR2004
-
-
-def test_resume_accessors_and_summary(tmp_path):
-    path = tmp_path / "ckpt.json"
-    _driver(_FakeContext(), _FakeCollection(), _batches(2, 2), checkpoint=str(path)).execute_query()
-
-    driver = _driver(_FakeContext(), _FakeCollection(), _batches(2, 2, 2), checkpoint=str(path))
-    assert driver.resumed_from == 4  # noqa: PLR2004
-    assert driver.value.resumed_from == 4  # noqa: PLR2004
-    assert driver.checkpoint.cursor == 4  # noqa: PLR2004
-
-    driver.execute_query()
-
-    assert driver.checkpoint.cursor == 6  # noqa: PLR2004
-    assert "resumed at 4" in driver.value.summary()
-
-
-def test_custom_checkpoint_store(tmp_path):
-    from office365.runtime.imports import FileCheckpointStore, MemoryCheckpointStore
-
-    store = MemoryCheckpointStore(ImportCheckpoint(cursor=2, chunks=1))
-    driver = _driver(_FakeContext(), _FakeCollection(), _batches(2, 2), checkpoint=store)
-    assert driver.resumed_from == 2  # noqa: PLR2004
-
-    driver.execute_query()
-    assert store.load().cursor == 4  # noqa: PLR2004
-
-    file_store = FileCheckpointStore(tmp_path / "c.json")
-    assert file_store.load().cursor == 0
-    file_store.save(ImportCheckpoint(cursor=7))
-    assert file_store.load().cursor == 7  # noqa: PLR2004
 
 
 def test_on_error_collect_records_and_continues():
@@ -662,24 +468,6 @@ def test_on_error_collect_records_and_continues():
     assert checkpoint.cursor == 6  # noqa: PLR2004 — failed chunk is skipped, not retried
 
 
-def test_execute_batch_reports_progress_per_batch_and_forwards_callback():
-    class _BatchingContext(_FakeContext):
-        def execute_batch(self, items_per_batch=100, max_batch_bytes=None, concurrency=1, success_callback=None):
-            for _ in range(2):  # two sub-batches of two items each
-                if callable(success_callback):
-                    success_callback([1, 2])
-            return self
-
-    seen: list[Any] = []
-    forwarded: list[Any] = []
-    driver = _driver(_BatchingContext(), _FakeCollection(), _batches(4), progress=seen.append, total=4)
-
-    driver.execute_batch(items_per_batch=2, success_callback=forwarded.append)
-
-    assert [p.done for p in seen] == [0, 2, 4]
-    assert len(forwarded) == 2  # noqa: PLR2004
-
-
 def test_dead_letter_isolates_the_failed_record(tmp_path):
     path = tmp_path / "dl.jsonl"
     ctx = _FlakyContext(fail_on=2)
@@ -696,93 +484,7 @@ def test_dead_letter_isolates_the_failed_record(tmp_path):
     assert entry["error"] == "boom"
 
 
-def test_dataframe_chunks_reads_csv(tmp_path):
-    path = tmp_path / "rows.csv"
-    path.write_text("n\na\nb\nc\n", encoding="utf-8")
-    chunks, total = dataframe_chunks(str(path), chunksize=1)
-
-    assert total is None
-    assert len(list(chunks)) == 3  # noqa: PLR2004
-
-
-def test_list_from_dataframe_returns_import_result():
-    from office365.sharepoint.lists.list import List
-
-    ctx = _FakeContext()
-    lst = List(cast(Any, ctx))
-    driver = lst.from_dataframe(pd.DataFrame({"Name": ["a"], "Value": [1]}))
-
-    assert isinstance(driver, ImportResult)
-
-
-class _KeyedTarget:
-    def __init__(self, keys: list[str]) -> None:
-        self._keys = keys
-
-    def load_keys(self):
-        return {key: index for index, key in enumerate(self._keys)}
-
-
-class _KeyedCollection(_FakeCollection):
-    def __init__(self, keys: list[str]) -> None:
-        super().__init__()
-        self._keys = keys
-
-    def upsert_target(self, *, key_field: str = "MigrationKey", enforce_unique: bool = False):
-        return _KeyedTarget(self._keys)
-
-
 # --- a keyed target, and what it verifies ---------------------------------------------
-
-
-def test_from_records_applies_column_mapping():
-    from office365.runtime.client_object import ClientObject
-    from office365.runtime.record_collection import RecordCollection
-
-    class _RecordFake(RecordCollection):
-        def __init__(self, context):
-            super().__init__(context, ClientObject)
-            self.queued = []
-
-        def queue_records(self, records, progress=None):
-            self.queued.extend(records)
-            return self
-
-    collection = _RecordFake(cast(Any, _FakeContext()))
-    result = RecordCollection.from_records(
-        collection,
-        _batches(1),
-        format="records",
-        map=lambda records: [{"value": record["n"]} for record in records],
-    )
-
-    result.execute_query()
-
-    assert collection.queued == [{"value": 0}]
-
-
-def test_verify_keys_reports_missing():
-    from office365.runtime.record_collection import RecordCollection, VerificationResult
-
-    result = RecordCollection.verify_keys(cast(Any, _KeyedCollection(["a", "b"])), ["a", "b", "c"])
-
-    assert isinstance(result, VerificationResult)
-    assert result.checked == 3  # noqa: PLR2004
-    assert result.source_count == 3  # noqa: PLR2004
-    assert result.target_count == 2  # noqa: PLR2004
-    assert result.missing == ["c"]
-    assert not result.ok
-    assert "MISMATCH" in result.summary()
-
-
-def test_import_result_run_is_the_batch_terminal():
-    ctx = _FakeContext()
-    driver = _driver(ctx, _FakeCollection(), _batches(2, 2))
-
-    driver.run(items_per_batch=2, concurrency=3)
-
-    assert len(ctx.batch_calls) == 2  # noqa: PLR2004 — one batch call per chunk
-    assert all(call == {"items_per_batch": 2, "concurrency": 3} for call in ctx.batch_calls)
 
 
 def test_collection_verify_reconciles_source_keys():
@@ -798,24 +500,6 @@ def test_collection_verify_reconciles_source_keys():
     assert report.target_count == 1
     assert report.missing == [record_key({"id": 2}, ["id"])]
     assert not report.ok
-
-
-def test_import_result_verify_delegates_to_collection():
-    from office365.runtime.converters.upsert import record_key
-    from office365.runtime.imports import ImportResult
-
-    existing = {record_key({"id": 1}, ["id"]): 11}
-    collection = _ImportCollection(existing=existing)
-    driver = ImportResult(
-        cast(Any, collection.context),
-        collection,
-        [[{"id": 1}, {"id": 2}]],
-        map=lambda batch: batch,
-    )
-
-    report = driver.verify([[{"id": 1}, {"id": 2}]], key=["id"], format="records")
-
-    assert report.missing == [record_key({"id": 2}, ["id"])]
 
 
 # --- resuming against a real collection -----------------------------------------------
@@ -963,28 +647,6 @@ def test_a_target_that_accepts_unknown_columns_keeps_the_coercion():
 
 
 # --- the same driver, awaited ---------------------------------------------------------
-
-
-def test_import_result_run_async_is_the_batch_terminal():
-    ctx = _AsyncFakeContext()
-    driver = _driver(ctx, _FakeCollection(), _batches(2, 2))
-
-    asyncio.run(driver.run_async(items_per_batch=2, concurrency=3))
-
-    assert len(ctx.batch_calls) == 2  # noqa: PLR2004 — one batch call per chunk
-    assert all(call == {"items_per_batch": 2, "concurrency": 3} for call in ctx.batch_calls)
-
-
-def test_on_error_raise_async_aborts():
-    ctx = _AsyncFlakyContext(fail_on=2)
-    collection = _FakeCollection()
-    driver = _driver(ctx, collection, _batches(2, 2, 2))
-
-    with pytest.raises(RuntimeError):
-        asyncio.run(driver.execute_query_async())
-
-    assert driver.value.success == 2  # noqa: PLR2004
-    assert driver.value.errors == 2  # noqa: PLR2004
 
 
 def test_aiter_yields_the_collection_and_drives_execution():

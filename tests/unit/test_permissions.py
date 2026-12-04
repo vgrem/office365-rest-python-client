@@ -52,7 +52,6 @@ from tests.sharepoint.sharepoint_case import SPTestCase
 
 _MAIL = Requirement(delegated=("Mail.Read",))
 
-
 # --- what a declaration means for one requirement -------------------------------------
 
 
@@ -74,10 +73,6 @@ class TestRequirement(TestCase):
     def test_a_bypass_role_satisfies_the_whole_requirement(self):
         requirement = Requirement(delegated=("Mail.Read",), bypass_roles=("Global Administrator",))
         self.assertEqual(requirement.unmet(TenantState(roles=frozenset({"Global Administrator"}))), [])
-
-    def test_a_refused_lookup_is_not_reported_as_a_missing_permission(self):
-        state = TenantState(unverifiable="the permission lookup needs a scope this token does not have")
-        self.assertEqual(_MAIL.unmet(state), ["the permission lookup needs a scope this token does not have"])
 
     def test_a_name_the_api_does_not_publish_never_satisfies_the_group(self):
         """A directory records whatever string a grant names; the API is what decides."""

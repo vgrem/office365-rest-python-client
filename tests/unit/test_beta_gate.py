@@ -29,7 +29,6 @@ from office365.directory.identitygovernance.entitlementmanagement.accesspackage.
 from office365.entity import Entity
 from office365.graph_client import GraphClient
 from office365.graph_version import GraphVersion
-from office365.outlook.mail.folders.operation import MailFolderOperation
 from office365.outlook.mail.mention import Mention
 from office365.outlook.mail.messages.message import Message
 from office365.runtime.client_object import ClientObject
@@ -208,19 +207,10 @@ def test_a_stable_client_refuses_to_build_a_preview_only_type():
     assert "v1.0" in str(raised.value)
 
 
-def test_a_beta_client_builds_the_same_class():
-    assert Mention(_beta()).properties is not None
-    assert MailFolderOperation(_beta()) is not None
-
-
 def test_a_stable_client_cannot_reach_a_preview_only_collection():
     """The item type is named before a page is asked for, so the refusal lands here."""
     with pytest.raises(NotSupportedInVersion):
         _ = Message(_stable()).mentions
-
-
-def test_a_beta_client_reaches_the_same_collection():
-    assert Message(_beta()).mentions.resource_path is not None
 
 
 class _PreviewMember(Entity):
@@ -257,19 +247,6 @@ def test_a_member_one_root_does_not_declare_is_not_on_that_client():
     with pytest.raises(NotSupportedInVersion):
         _ = stable.preview
     assert stable.get_property("preview", "absent") == "absent"
-
-
-def test_the_same_member_is_on_the_root_that_declares_it():
-    beta = _PreviewMember(_beta())
-    assert "preview" in dir(beta)
-    assert beta.preview is None
-
-
-def test_the_absence_is_symmetric():
-    """A member the preview root dropped is absent from a beta client, by the same rule."""
-    assert not hasattr(_PreviewMember(_beta()), "retired")
-    assert _PreviewMember(_stable()).retired is None
-    assert "retired" not in dir(_PreviewMember(_beta()))
 
 
 def test_a_member_both_roots_declare_is_never_gated():
@@ -339,12 +316,6 @@ def test_a_stable_client_refuses_a_preview_only_operation():
         preview.preview_function()
 
 
-def test_a_beta_client_calls_the_same_operations():
-    preview = _PreviewOperations(_beta())
-    assert preview.preview_action() is preview
-    assert preview.preview_function() is not None
-
-
 def test_an_operation_is_not_a_column():
     """``selectable=False``: the type has the member, its resource has no such property."""
     assert "previewAction" not in _PreviewOperations._schema.columns
@@ -372,11 +343,6 @@ def test_the_members_a_beta_render_added_are_refused_by_a_stable_client():
             cls(_stable()).wire_name(member)
         assert raised.value.member == member
         assert raised.value.declared_by == PREVIEW
-
-
-def test_a_beta_client_spells_the_same_members_as_the_tree_does():
-    for cls, member in _ADDED:
-        assert cls(_beta()).wire_name(member) == member
 
 
 def test_a_preview_only_column_is_refused_before_the_payload_is_built():

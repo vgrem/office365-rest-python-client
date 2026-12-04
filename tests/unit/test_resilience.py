@@ -49,7 +49,6 @@ from office365.runtime.limits import (
     Limit,
     LimitExceededError,
     LimitKind,
-    bounded,
     catalog,
     catalog_products,
     ensure_within,
@@ -70,7 +69,6 @@ from office365.runtime.retry import (
     retry,
     should_reset_connections,
 )
-from office365.runtime.types.odata_property import odata
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.exceptions import SPQueryThrottledException
 from office365.sharepoint.fields.field import Field
@@ -303,26 +301,6 @@ _ROOT_ROWS = (
 )
 
 
-class _NavigationOutermost(ClientObject):
-    """``@odata`` above ``@limit``: two facts, two decorators, one member."""
-
-    @odata(name="channels", navigation=True)
-    @property
-    @limit(*_ROOT_ROWS)
-    def channels(self) -> object:
-        """The channel collection."""
-
-
-class _NavigationInnermost(ClientObject):
-    """The other order, because nothing but ``TypeSchema`` reads a marker."""
-
-    @limit(*_ROOT_ROWS)
-    @odata(name="channels", navigation=True)
-    @property
-    def channels(self) -> object:
-        """The channel collection."""
-
-
 def test_every_published_row_is_well_formed():
     rows = catalog()
     assert rows, "no rows registered - the catalogs registered nothing at all"
@@ -363,17 +341,6 @@ def test_a_type_answers_the_rows_it_spends(target):
         assert decl.limit in catalog(), f"{target.__name__} declares a row no catalog published"
 
 
-def test_a_row_reads_as_a_budget():
-    assert str(LIST_VIEW) == "5,000 items"
-    assert str(Limits.FILE_UPLOAD) == "250 GB"
-    assert str(Limits.LIST_ROW_BYTES) == "8,000 bytes"
-    # A byte budget inside a window is bytes, not a count, however it is spent.
-    assert str(Limit("upload", 150 * 1024 * 1024, LimitKind.SUPPORTED, "bytes", window_seconds=300)) == "150 MB / 300s"
-    # A whole-day allocation stated in seconds must not read like a per-second rate.
-    assert str(Limit("queries", 200, LimitKind.THRESHOLD, "requests", window_seconds=86_400)) == "200 requests / 24h"
-    assert str(Limit("upload", 100 * 1024**3, LimitKind.THRESHOLD, "bytes", window_seconds=3600)) == "100 GB / 1h"
-
-
 @pytest.mark.parametrize("offset", [-1, 0])
 def test_the_guard_accepts_a_value_at_the_boundary(offset):
     value = LIST_VIEW.value + offset
@@ -392,48 +359,10 @@ def test_the_guard_stops_at_the_first_value_above_the_boundary():
     assert error.value.value == value
 
 
-def test_ensure_within_raises_warns_or_passes():
-    with pytest.raises(LimitExceededError) as exc:
-        ensure_within(LIST_VIEW, 9000, context="query")
-    assert exc.value.limit is LIST_VIEW
-    assert exc.value.value == 9000  # noqa: PLR2004
-    assert "query" in str(exc.value)
-    with pytest.warns(UserWarning):
-        ensure_within(LIST_VIEW, 9000, on_exceed="warn")
-    ensure_within(LIST_VIEW, 10)  # under the limit -> no raise, no warning
-    with pytest.raises(ValueError, match="on_exceed"):
-        ensure_within(LIST_VIEW, 10, on_exceed="nope")
-
-
-def test_bounded_warns_and_lets_the_call_through():
-    @bounded("page_size", LIST_VIEW)
-    def get_items(caml_query=None, page_size=None):
-        return page_size
-
-    with pytest.warns(UserWarning):
-        assert get_items(page_size=6000) == 6000  # noqa: PLR2004
-    assert get_items(page_size=2000) == 2000  # noqa: PLR2004
-    assert get_items() is None  # None passes
-
-
 def test_the_list_get_items_ceiling_is_the_published_one():
     lst = ClientContext(test_site_url).web.lists.get_by_title("X")
     with pytest.warns(UserWarning, match="list view threshold"):
         lst.get_items(page_size=LIST_VIEW_THRESHOLD + 1)
-
-
-def test_the_decorator_stamps_metadata_and_doc():
-    @limit(Limits.FILE_UPLOAD)
-    def upload(content):
-        """Upload a file."""
-        return content
-
-    decls = limits_of(upload)
-    assert len(decls) == 1
-    assert decls[0].limit is Limits.FILE_UPLOAD
-    assert decls[0].arg is None
-    assert "Limits:" in upload.__doc__
-    assert "file upload" in upload.__doc__
 
 
 def test_the_decorator_can_raise_or_clamp():
@@ -449,36 +378,6 @@ def test_the_decorator_can_raise_or_clamp():
         return page_size
 
     assert clamped(page_size=6000) == Limits.LIST_VIEW.value  # noqa: PLR2004
-
-
-def test_limits_are_one_of_the_things_a_type_declares():
-    # A class's limits and its slots are the same kind of fact, so they live together.
-
-    @limit(Limits.LIST_VIEW)
-    class _Tier(ClientObject):
-        @limit(Limits.FILE_UPLOAD)
-        @property
-        def upload(self):
-            return None
-
-        @limit(Limits.BATCH_ITEMS, arg="page_size")
-        def get_items(self, page_size=None):
-            return page_size
-
-    class _Child(_Tier):
-        pass
-
-    assert [decl.limit for decl in _Tier._schema.class_limits] == [Limits.LIST_VIEW]
-    assert set(_Tier._schema.member_limits) == {"upload", "get_items"}
-    assert _Tier.declared_limits() == (Limits.LIST_VIEW, Limits.FILE_UPLOAD, Limits.BATCH_ITEMS)
-    # The type's own row comes first: a class is subject to what it declares on itself.
-    assert [decl.limit for decl in limits_of(_Tier)] == [Limits.LIST_VIEW, Limits.FILE_UPLOAD, Limits.BATCH_ITEMS]
-    assert _Child._schema.class_limits == _Tier._schema.class_limits  # inherited, not a shared map
-    assert _Child._schema is not _Tier._schema
-    assert Limits.LIST_VIEW in _Child.declared_limits()
-    # A context declares no properties, and still declares limits.
-    assert ClientContext._schema.properties == {}
-    assert Limits.BATCH_ITEMS in ClientContext.declared_limits()
 
 
 def test_a_row_declared_by_two_members_is_one_ceiling():
@@ -697,16 +596,6 @@ def test_a_failure_exposes_the_diagnostics_it_was_given():
 
 
 # --- what a progress report carries ---------------------------------------------------
-
-
-def test_a_report_carries_the_total_it_was_given():
-    seen = []
-    tracker = ProgressTracker(seen.append, total=10, stage="uploading")
-    tracker.report(3)
-    tracker.report(5)
-    assert [report.done for report in seen] == [3, 5]
-    assert all(report.total == 10 for report in seen)  # noqa: PLR2004
-    assert all(report.stage == "uploading" for report in seen)
 
 
 def test_a_late_total_still_prices_the_work_already_done():

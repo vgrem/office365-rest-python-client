@@ -96,15 +96,6 @@ def test_a_duration_column_reads_and_writes_as_a_duration():
     assert appointment.to_json()["duration"] == "PT45M"
 
 
-def test_a_duration_with_no_timedelta_equivalent_is_kept_as_sent():
-    # A month is not thirty days, so guessing would be a wrong answer, and dropping it to
-    # None would write null back over a value the service reported.
-    assert parse_duration("P1M") == "P1M"
-    assert parse_duration("P1Y") == "P1Y"
-    assert parse_duration("PT") == "PT"
-    assert parse_duration(None) is None
-
-
 def test_a_duration_round_trips_its_seconds():
     # ``Duration.parse`` used to write only hours and minutes, losing them.
     for duration in (
@@ -116,6 +107,15 @@ def test_a_duration_round_trips_its_seconds():
         timedelta(days=1, hours=2, microseconds=250000),
     ):
         assert parse_duration(Duration.parse(duration)) == duration
+
+
+def test_a_duration_with_no_timedelta_equivalent_is_kept_as_sent():
+    # A month is not thirty days, so guessing would be a wrong answer, and dropping it to
+    # None would write null back over a value the service reported.
+    assert parse_duration("P1M") == "P1M"
+    assert parse_duration("P1Y") == "P1Y"
+    assert parse_duration("PT") == "PT"
+    assert parse_duration(None) is None
 
 
 def test_a_stamp_and_a_day_are_parsed_apart():

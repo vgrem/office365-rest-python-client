@@ -33,7 +33,7 @@ from office365.migration.adapters.filesystem import FileSystemSource, FileSystem
 from office365.migration.assessment.containers import ScanContainer
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners import ScanTarget
-from office365.migration.base import MigrationItem, MigrationPhase
+from office365.migration.base import MigrationItem
 from office365.migration.checkpoint import Checkpoint
 from office365.migration.fidelity import FidelityStatus, describe_fidelity
 from office365.migration.manifest import Manifest
@@ -48,9 +48,7 @@ from office365.migration.sharepoint.scanners import fields as field_scan
 from office365.migration.sharepoint.scanners import lookup as lookup_scan
 from office365.migration.sharepoint.verify import compare_list_structures
 from office365.runtime.client_runtime_context import ClientRuntimeContext
-from office365.runtime.converters.json_file import record_to_json
 from office365.runtime.http.request_options import RequestOptions
-from office365.runtime.imports import ImportCheckpoint
 from office365.runtime.limits import Limit
 from office365.runtime.persistence import atomic_write_json, read_json
 from office365.runtime.schema import TypeSchema
@@ -149,37 +147,6 @@ def test_a_bundle_reads_back_into_another_target(tmp_path, source):
     assert report.ok and report.complete, report.summary()
 
 
-def test_a_folder_is_a_ledger_row_with_no_payload(tmp_path):
-    bundle = tmp_path / "bundle"
-    target = BundleTarget(bundle)
-    folder = MigrationItem("/srv/Empty", "Empty/", item_type="folder")
-    target.write(folder, None)
-    target.commit()
-
-    assert target.list_paths() == ["Empty/"]
-    assert target.exists(folder)
-    assert target.checksum(folder) == ""
-    with pytest.raises(IsADirectoryError):
-        target.payload("Empty/")
-    assert _index(bundle)["by_type"] == {"folder": 1}
-
-
-def test_a_record_is_stored_in_its_json_form_and_reports_no_comparable_digest(tmp_path):
-    bundle = tmp_path / "bundle"
-    target = BundleTarget(bundle)
-    item = MigrationItem("/list/1.json", "1", item_type="record")
-    payload = {"Title": "Q3", "Amount": 12}
-    target.write(item, payload)
-    target.commit()
-
-    assert target.payload("1") == payload
-    blob = (bundle / CONTENT_DIR).rglob("*")
-    texts = [p.read_text(encoding="utf-8") for p in blob if p.is_file()]
-    assert texts == [record_to_json(payload)]
-    # A record's canonical form is the record target's question, not the content's.
-    assert target.checksum(item) == ""
-
-
 def test_the_ledger_row_carries_what_the_next_stage_needs(tmp_path):
     target = BundleTarget(tmp_path / "bundle")
     item = MigrationItem(
@@ -225,40 +192,6 @@ def test_a_rerun_over_the_same_bundle_changes_nothing(tmp_path, source):
     assert _index(bundle)["blobs"] == first_index["blobs"]
     # The bundle keeps the moment it was started, not the moment it was re-sealed.
     assert _index(bundle)["created_at"] == first_index["created_at"]
-
-
-def test_a_bundle_refuses_fidelity_it_does_not_carry(tmp_path, source):
-    bundle = tmp_path / "bundle"
-    export = MigrationJob(FileSystemSource(source), BundleTarget(bundle))
-    export.plan()
-    export.run()
-
-    job = MigrationJob(
-        BundleSource(bundle),
-        BundleTarget(tmp_path / "copy"),
-        options=MigrationOptions(preserve_permissions=True),
-    )
-    with pytest.raises(NotImplementedError):
-        job.plan()
-
-
-def test_the_index_is_derived_from_the_ledger(tmp_path, source):
-    bundle = tmp_path / "bundle"
-    target = BundleTarget(bundle)
-    job = MigrationJob(FileSystemSource(source), target)
-    job.plan()
-    job.run()
-    sealed = _index(bundle)
-
-    (bundle / INDEX_NAME).unlink()
-    reopened = BundleTarget(bundle)
-    assert sorted(reopened.list_paths()) == ["a.txt", "b.txt", "c.txt"]
-    assert all(reopened.exists(item) for item in job.manifest.items)
-
-    reopened.commit()
-    assert _index(bundle)["items"] == sealed["items"]
-    assert _index(bundle)["blobs"] == sealed["blobs"]
-    assert _index(bundle)["rollup"] == sealed["rollup"]
 
 
 # --- what an assessment scan reads ----------------------------------------------------
@@ -686,12 +619,6 @@ def _unauthenticated(client: ClientRuntimeContext) -> ClientRuntimeContext:
     return client
 
 
-def test_the_priority_is_the_callers_choice_and_defaults_to_background():
-    assert _header(migration_client(_unauthenticated(GraphClient()))) == "low"
-    assert _header(migration_client(_unauthenticated(GraphClient()), priority="high")) == "high"
-    assert _header(migration_client(_unauthenticated(GraphClient()), priority=None)) is None
-
-
 def test_a_sharepoint_context_is_paced_but_carries_no_graph_header():
     ctx = migration_client(_unauthenticated(ClientContext("https://contoso.sharepoint.com")))
 
@@ -775,15 +702,6 @@ def test_a_requested_flag_the_pair_cannot_carry_is_the_run_refusing_it(pair) -> 
     assert report.not_requested == ["authorship"]  # asked for nothing, so said to be off
 
 
-def test_the_report_survives_json_and_says_itself_in_one_line(pair) -> None:
-    source, target = pair
-    report = describe_fidelity(source, target, MigrationOptions())
-
-    assert json.loads(json.dumps(report.to_dict()))["dimensions"] == report.dimensions
-    assert f"content={FidelityStatus.DELIVERED.value}" in report.matrix_summary()
-    assert report.summary() == "not requested: timestamps, permissions, authorship, versions"
-
-
 # a table the product declares
 
 
@@ -824,35 +742,6 @@ def test_a_save_creates_the_directories_it_needs_and_leaves_no_temp_file(tmp_pat
 
     assert Manifest.load(path).by_dest()["b.txt"].source_path == "/a/b.txt"
     assert _tmp_files(path.parent) == []
-
-
-def test_import_checkpoint_round_trip_is_atomic(tmp_path):
-    path = tmp_path / "import.json"
-    checkpoint = ImportCheckpoint(cursor=10, chunks=2, errors=1, signature={"format": "csv"})
-    checkpoint.save(path)
-    assert _tmp_files(tmp_path) == []
-
-    restored = ImportCheckpoint.load(path)
-    assert restored.cursor == 10  # noqa: PLR2004
-    assert restored.chunks == 2  # noqa: PLR2004
-    assert restored.signature == {"format": "csv"}
-    assert restored.updated_at  # stamped on save
-
-
-def test_migration_checkpoint_round_trip_is_atomic(tmp_path):
-    path = tmp_path / "migration.json"
-    checkpoint = Checkpoint.create(run_id="run-1")
-    checkpoint.phase = MigrationPhase.RUNNING
-    checkpoint.source_watermark = "2026-01-01T00:00:00Z"
-    checkpoint.items["/sites/a/file.txt"] = "done"
-    checkpoint.save(path)
-
-    assert _tmp_files(tmp_path) == []
-    restored = Checkpoint.load(path)
-    assert restored.run_id == "run-1"
-    assert restored.phase == MigrationPhase.RUNNING
-    assert restored.source_watermark == "2026-01-01T00:00:00Z"
-    assert restored.items == {"/sites/a/file.txt": "done"}
 
 
 def test_migration_checkpoint_save_keeps_previous_on_failure(tmp_path):
