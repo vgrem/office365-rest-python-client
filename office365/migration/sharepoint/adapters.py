@@ -43,7 +43,7 @@ from office365.sharepoint.exceptions import SPFieldValidationException
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.field import Field
-from office365.sharepoint.fields.item_schema import ItemSchema, TaxonomyColumn
+from office365.sharepoint.fields.item_schema import Column, ItemSchema, LookupColumn, TaxonomyColumn
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.listitems.moderation_status import SPModerationStatusType
 from office365.sharepoint.lists.definition import ListDefinition
@@ -212,6 +212,64 @@ def _folder_record_values(record: dict) -> dict:
 def _typed_keys(names: Iterable[str]) -> set[str]:
     """The companions a Lookup/Person column's value is carried in, for each column."""
     return {key for name in names for key in (ListItem.value_column(name), ListItem.string_value_column(name))}
+
+
+def _login_name(value: object) -> str | None:
+    """A person cell's value as the login name it carries, if it carries one."""
+    return value if isinstance(value, str) and value else None
+
+
+def _map_cell(
+    record: dict,
+    column: Column,
+    resolve: Callable[[Any], Any],
+    keyed: Callable[[object], Any],
+    *,
+    report: Callable[[str, Any], None] | None = None,
+    keep: bool = False,
+) -> None:
+    """Rewrite one typed column's cell through ``resolve``, in the column's own arity.
+
+    A Lookup holds an item id and a Person a login name, and each travels in a cell that
+    is a scalar for a single-value column and a list for a multi-value one. The walk is
+    the same for both: read the cell as values, ask ``keyed`` what identifies each, and
+    write the answer back in the shape ``column.multi`` declares. A value this kind does
+    not recognise is not the walk's to translate: on a single-value cell it is left as the
+    source recorded it, and inside a list it is dropped, because a list is positional and
+    the element was never a value of this column -- unless ``keep`` says this direction
+    only reads, where every value the target returned is kept so the two sides compare.
+    A value that *is* one of the kind's but has no counterpart on the target is dropped --
+    and reported once, by the caller's ``report`` -- unless ``keep`` says the same.
+    """
+    key = ListItem.value_column(column.name)
+    values = values_of(record.get(key))
+    if not values:
+        return
+    mapped: list = []
+    for value in values:
+        lookup = keyed(value)
+        if lookup is None:
+            # An element the kind does not recognise is dropped from a list this walk is
+            # rewriting (a list is positional); everywhere else it is left as it stands.
+            if keep or not column.multi:
+                mapped.append(value)
+            continue
+        target = resolve(lookup)
+        if target is not None:
+            mapped.append(target)
+        elif keep:
+            mapped.append(value)
+        elif report is not None:
+            report(column.name, lookup)
+    if column.multi:
+        if mapped:
+            record[key] = mapped
+        else:
+            record.pop(key, None)
+    elif mapped:
+        record[key] = mapped[0]
+    else:
+        record.pop(key, None)
 
 
 def _taxonomy_terms(value: object) -> list[dict[str, str]]:
@@ -1513,7 +1571,7 @@ class SharePointListTarget(DataTarget):
 
     def _multi_id_keys(self) -> set[str]:
         """The ``...Id`` record keys of the multi-value Lookup/Person columns."""
-        names = (*self._multi_lookup_columns(), *self._multi_user_columns())
+        names = (*self._schema().lookup_targets(multi=True), *self._schema().names_of(ColumnKind.USER, multi=True))
         return {ListItem.value_column(name) for name in names}
 
     def _multi_value_payload(self, record: dict) -> dict:
@@ -1567,18 +1625,6 @@ class SharePointListTarget(DataTarget):
             return ItemSchema.of([])
         return ItemSchema.of(field for field in fields if field.internal_name not in _PERSON_EXCLUDED)
 
-    def _lookup_columns(self) -> dict[str, str]:
-        return self._schema().lookup_targets(multi=False)
-
-    def _user_columns(self) -> set[str]:
-        return self._schema().names_of(ColumnKind.USER, multi=False)
-
-    def _multi_lookup_columns(self) -> dict[str, str]:
-        return self._schema().lookup_targets(multi=True)
-
-    def _multi_user_columns(self) -> set[str]:
-        return self._schema().names_of(ColumnKind.USER, multi=True)
-
     def _taxonomy_columns(self) -> dict[str, tuple[bool, str | None]]:
         return {column.name: (column.multi, column.text_field) for column in self._schema().of_type(TaxonomyColumn)}
 
@@ -1619,92 +1665,36 @@ class SharePointListTarget(DataTarget):
         """
         self._remap_lookups(records)
         self._remap_users(records)
-        self._remap_multi_lookups(records)
-        self._remap_multi_users(records)
         self._remap_taxonomies(records)
 
     def _remap_lookups(self, records: list[dict]) -> None:
-        columns = self._lookup_columns()
-        if not columns:
-            return
-        for record in records:
-            for internal_name, target_list_id in columns.items():
-                key = ListItem.value_column(internal_name)
-                source_id = parse_int(record.get(key))
-                if source_id is None:
-                    continue
-                forward, _ = self._lookup_index(target_list_id)
-                target_id = forward.get(source_id)
-                if target_id is None:
-                    record.pop(key, None)
-                    self._report_unresolved_lookup(internal_name, source_id)
-                    continue
-                record[key] = target_id
+        """A lookup holds the source item id; each is rewritten to the target's.
+
+        The referenced list is read once per target list (see :meth:`_lookup_index`), and
+        a value with no counterpart is dropped and reported rather than written as an id
+        that names nothing there.
+        """
+        for column in self._schema().of_type(LookupColumn):
+            if not column.target:
+                continue
+            forward, _ = self._lookup_index(column.target)
+            for record in records:
+                _map_cell(record, column, forward.get, parse_int, report=self._report_unresolved_lookup)
 
     def _remap_users(self, records: list[dict]) -> None:
-        columns = self._user_columns()
-        if not columns:
-            return
-        for record in records:
-            for internal_name in columns:
-                key = ListItem.value_column(internal_name)
-                login = record.get(key)
-                if not isinstance(login, str) or not login:
-                    continue
-                user = self._principals().user(login)
-                if user is None or getattr(user, "id", None) is None:
-                    record.pop(key, None)
-                    self._report_unresolved_user(internal_name, login)
-                    continue
-                record[key] = user.id
+        """A person cell carries the login name the source annotated; rewrite it to an id.
 
-    def _remap_multi_lookups(self, records: list[dict]) -> None:
-        columns = self._multi_lookup_columns()
-        if not columns:
-            return
-        for record in records:
-            for internal_name, target_list_id in columns.items():
-                key = ListItem.value_column(internal_name)
-                source_ids = values_of(record.get(key))
-                if not source_ids:
-                    continue
-                forward, _ = self._lookup_index(target_list_id)
-                target_ids: list[int] = []
-                for value in source_ids:
-                    source_id = parse_int(value)
-                    target_id = forward.get(source_id) if source_id is not None else None
-                    if target_id is None:
-                        if source_id is not None:
-                            self._report_unresolved_lookup(internal_name, source_id)
-                        continue
-                    target_ids.append(target_id)
-                if target_ids:
-                    record[key] = target_ids
-                else:
-                    record.pop(key, None)
+        A site-user id means nothing outside its own site collection, so the login is
+        what travels; ``EnsureUser`` resolves it here, cached for the whole run.
+        """
+        for column in self._schema().of_kind(ColumnKind.USER):
+            for record in records:
+                _map_cell(record, column, self._target_user_id, _login_name, report=self._report_unresolved_user)
 
-    def _remap_multi_users(self, records: list[dict]) -> None:
-        columns = self._multi_user_columns()
-        if not columns:
-            return
-        for record in records:
-            for internal_name in columns:
-                key = ListItem.value_column(internal_name)
-                logins = record.get(key)
-                if not isinstance(logins, (list, tuple)) or not logins:
-                    continue
-                target_ids: list[int] = []
-                for login in logins:
-                    user = self._principals().user(login) if isinstance(login, str) and login else None
-                    user_id = getattr(user, "id", None)
-                    if user is None or user_id is None:
-                        self._report_unresolved_user(internal_name, str(login))
-                        continue
-                    target_ids.append(user_id)
-                if target_ids:
-                    record[key] = target_ids
-                else:
-                    record.pop(key, None)
+    def _target_user_id(self, login: str) -> int | None:
+        """The target site-user id a login name resolves to, if it resolves at all."""
+        user = self._principals().user(login)
+        return user.id if user is not None else None
 
     def _remap_taxonomies(self, records: list[dict]) -> None:
         """Write taxonomy terms in the form SharePoint accepts on the target.
@@ -1788,49 +1778,16 @@ class SharePointListTarget(DataTarget):
         the target id. Mapping the latter back lets the content spot-check compare
         the two like for like instead of reporting a false mismatch.
         """
-        for internal_name, target_list_id in self._lookup_columns().items():
-            key = ListItem.value_column(internal_name)
-            target_id = parse_int(properties.get(key))
-            if target_id is None:
+        for column in self._schema().of_type(LookupColumn):
+            if not column.target:
                 continue
-            _, backward = self._lookup_index(target_list_id)
-            source_id = backward.get(target_id)
-            if source_id is not None:
-                properties[key] = source_id
-        for internal_name, target_list_id in self._multi_lookup_columns().items():
-            key = ListItem.value_column(internal_name)
-            target_ids = values_of(properties.get(key))
-            if not target_ids:
-                continue
-            _, backward = self._lookup_index(target_list_id)
-            mapped: list[Any] = []
-            for value in target_ids:
-                target_id = parse_int(value)
-                mapped.append(backward.get(target_id, value) if target_id is not None else value)
-            properties[key] = mapped
+            _, backward = self._lookup_index(column.target)
+            _map_cell(properties, column, backward.get, parse_int, keep=True)
 
     def _canonicalize_users(self, properties: dict) -> None:
         """Rewrite target person ids back to the login names the source recorded."""
-        columns = self._user_columns()
-        logins = self._target_user_logins() if columns or self._multi_user_columns() else {}
-        for internal_name in columns:
-            key = ListItem.value_column(internal_name)
-            user_id = parse_int(properties.get(key))
-            if user_id is None:
-                continue
-            login = logins.get(user_id)
-            if login is not None:
-                properties[key] = login
-        for internal_name in self._multi_user_columns():
-            key = ListItem.value_column(internal_name)
-            user_ids = values_of(properties.get(key))
-            if not user_ids:
-                continue
-            mapped_logins: list[Any] = []
-            for value in user_ids:
-                user_id = parse_int(value)
-                mapped_logins.append(logins.get(user_id, value) if user_id is not None else value)
-            properties[key] = mapped_logins
+        for column in self._schema().of_kind(ColumnKind.USER):
+            _map_cell(properties, column, self._target_user_logins().get, parse_int, keep=True)
 
     def _canonicalize_multi_choices(self, properties: dict) -> None:
         """Reduce a read-back multi-choice cell to the bare list the source records.
@@ -1975,8 +1932,7 @@ class SharePointListTarget(DataTarget):
         extra.update(note for _, note in self._taxonomy_columns().values() if note)
         # The target derives its own ``<name>StringId`` companion; it is not part of
         # the source's canonical content.
-        extra.update(ListItem.string_value_column(name) for name in self._user_columns())
-        extra.update(ListItem.string_value_column(name) for name in self._multi_user_columns())
+        extra.update(ListItem.string_value_column(column.name) for column in self._schema().of_kind(ColumnKind.USER))
         return _content_checksum(properties, frozenset(extra))
 
     def _attachment_checksum(self, item: MigrationItem) -> str:

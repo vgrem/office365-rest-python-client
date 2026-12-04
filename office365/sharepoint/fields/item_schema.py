@@ -108,9 +108,18 @@ class ItemSchema(Mapping[str, Column]):
         """
         return [column for column in self._columns.values() if isinstance(column, column_type)]
 
+    def of_kind(self, kind: ColumnKind) -> List[Column]:
+        """The columns of one kind, in the order the list declares them.
+
+        A caller that walks a kind's values needs each column's arity as well as its
+        name, so the columns themselves are the answer and the name set is the
+        narrower question.
+        """
+        return [column for column in self._columns.values() if column.kind is kind]
+
     def names_of(self, kind: ColumnKind, multi: bool) -> Set[str]:
         """The internal names of the columns of one kind, single- or multi-valued."""
-        return {column.name for column in self._columns.values() if column.kind is kind and column.multi is multi}
+        return {column.name for column in self.of_kind(kind) if column.multi is multi}
 
     def lookup_targets(self, multi: bool) -> Dict[str, str]:
         """The list each lookup column points at, by the column's internal name.
