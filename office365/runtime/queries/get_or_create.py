@@ -18,6 +18,12 @@ is a get-first variant whose lookup is *tolerant*: instead of signalling a miss
 with an exception it returns an uninitialized object, and
 :func:`get_or_create`'s ``missing`` predicate detects that. That makes the verb
 work for ``$filter``/alternate-key lookups that answer an empty set, not a 404.
+
+A refusal is not always a miss: SharePoint Online registers a column and *then*
+answers the create with an error, and refuses a column whose name is taken even
+when its own collection read did not list it. ``verify_create=True`` asks the
+same read again after that refusal and treats the refusal as final only if the
+resource is still absent.
 """
 
 from __future__ import annotations
@@ -80,6 +86,7 @@ def get_or_create(
     on_conflict: str = "skip",
     reconcile: Optional[Callable[[T], None]] = None,
     missing: Optional[Callable[[T], bool]] = None,
+    verify_create: bool = False,
 ) -> T:
     """Queue a read; on a not-found, queue the create in the read's queue slot.
 
@@ -99,15 +106,27 @@ def get_or_create(
         missing: Predicate marking a *tolerant* lookup's empty result as a miss
             (e.g. ``lambda entity: not entity.is_loaded``). When given, the create
             is deferred instead of relying on ``on_missing``.
+        verify_create: Read the resource again when the create is refused, and
+            keep the refusal only if the resource is still absent. Costs the second
+            read on that path alone.
     """
     if on_conflict not in ON_CONFLICT_MODES:
         raise ValueError(f"on_conflict must be one of {ON_CONFLICT_MODES}, got {on_conflict!r}")
     context = return_type.context
     barrier = DeferredOperationQuery(context, return_type=return_type)
+    refused: Optional[Exception] = None
+
+    def _queue_create() -> None:
+        query = create_query()
+        if verify_create:
+            query.on_error(_on_create_error)
+        barrier.defer(query)
 
     def _on_found(existing: T) -> None:
         if callable(missing) and missing(existing):
-            barrier.defer(create_query())
+            if refused is not None:
+                raise refused
+            _queue_create()
             return
         if existing is not return_type:
             return_type.copy_from(existing)
@@ -118,7 +137,19 @@ def get_or_create(
     def _on_missing(error: Exception) -> None:
         if not isinstance(error, on_missing):
             raise error
-        barrier.defer(create_query())
+        _queue_create()
+
+    def _on_create_error(error: Exception) -> None:
+        nonlocal refused
+        refused = error
+
+        def _on_absent(absent: Exception) -> None:
+            """The verifying read decides: a miss is the refusal arriving for real."""
+            if isinstance(absent, on_missing):
+                raise error
+            raise absent
+
+        find().on_error(_on_absent).after_execute(_on_found, execute_first=True)
 
     find().after_execute(_on_found).on_error(_on_missing)
     context.add_query(barrier)

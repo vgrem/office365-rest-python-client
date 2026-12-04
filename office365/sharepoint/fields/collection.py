@@ -163,6 +163,14 @@ class FieldCollection(EntityCollection[Field]):
         :class:`FieldCreationInformation` spec cannot always express. Deferred —
         run with ``execute_query()``.
 
+        A create refused by the service is not taken as a failure on its own:
+        SharePoint registers a column and then answers the create with
+        ``SPFieldValidationException`` ("The object has been updated by another
+        user since it was last fetched"), and refuses a column whose name is
+        taken without its own collection read necessarily listing it. The column
+        is read again in that case, and the refusal surfaces only if it is really
+        absent — so a re-run reports what happened instead of failing on it.
+
         Args:
             schema_xml (str): The schema that defines the field
                 (see :meth:`~office365.sharepoint.fields.field.Field.schema_xml_for_copy`).
@@ -178,6 +186,7 @@ class FieldCollection(EntityCollection[Field]):
             create_query=lambda: self._build_create_field_as_xml_query(schema_xml, return_type),
             return_type=return_type,
             on_conflict=on_conflict,
+            verify_create=True,
         )
 
     def add_calculated(self, title: str, formula: str, description: Optional[str] = None) -> FieldCalculated:
