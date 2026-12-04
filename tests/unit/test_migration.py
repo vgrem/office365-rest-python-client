@@ -69,12 +69,7 @@ from office365.sharepoint.lists.definition import (
     ViewDefinition,
 )
 from office365.sharepoint.lists.list import List as SPList
-from office365.sharepoint.lists.settings import (
-    LIBRARY_ONLY_SETTINGS,
-    SETTING_DEPENDS_ON,
-    SETTING_ORDER,
-    VALIDATION_SETTINGS,
-)
+from office365.sharepoint.lists.settings import LIBRARY_ONLY_SETTINGS, SETTING_ORDER, SETTINGS
 from office365.sharepoint.views.view import View
 
 # --- what a portable export is --------------------------------------------------------
@@ -476,12 +471,13 @@ def test_the_list_settings_a_capture_replays_are_the_ones_the_list_declares():
     """Which settings make up a list's definition is the list's -- and so is the order they go in."""
     declarable_name = set(TypeSchema.of(SPList).columns_of_facet(DEFINITION))
 
-    assert set(SETTING_ORDER) | set(VALIDATION_SETTINGS) == declarable_name
+    assert set(SETTING_ORDER) == declarable_name
     # A library-only setting is one of the settings, not a setting of its own.
     assert LIBRARY_ONLY_SETTINGS <= set(SETTING_ORDER)
-    # A limit is written after the flag it depends on; a change set would refuse it otherwise.
-    for limit, flag in SETTING_DEPENDS_ON.items():
-        assert SETTING_ORDER.index(flag) < SETTING_ORDER.index(limit)
+    # A limit is written after the flag it only exists under, or the service refuses it.
+    for setting in SETTINGS:
+        if setting.requires:
+            assert SETTING_ORDER.index(setting.requires) < SETTING_ORDER.index(setting.name)
 
 
 # --- what a saved snapshot holds ------------------------------------------------------

@@ -458,6 +458,21 @@ class TypeSchema:
         """
         return self.canonical_names.get(name, name)
 
+    def comparable(self, name: str, value: Any) -> Any:
+        """One value of ``name`` in the form the member's own declaration says it reads back.
+
+        The service re-spells some values -- a formula's brackets, a body's markup, a
+        birthday's time of day -- and each member states that on itself, as
+        ``@odata(compare=Compare(...))``, because it is the same question a model asks of
+        its twin. A caller comparing two spellings of one value asks the declaration
+        instead of matching on the name; a name the type does not declare, and one that
+        declares no rule, are compared as they stand.
+        """
+        from office365.runtime.odata.comparable import reduce_value
+
+        declared = self.properties.get(name)
+        return reduce_value(value, None if declared is None else declared.compare)
+
     def wire_name(self, name: str, version: Optional[str]) -> str:
         """The name ``version`` spells ``name`` with.
 

@@ -143,7 +143,8 @@ class Compare:
     fallback: Optional[str] = None
     #: What an unset value means (an attendee with no ``type`` is a required one).
     default: Any = None
-    #: A named reduction of the spelled value: ``"date"``, ``"wall-clock"`` or ``"text"``.
+    #: A named reduction of the spelled value: ``"date"``, ``"wall-clock"``, ``"text"``
+    #: or ``"formula"``.
     format: Optional[str] = None
     #: Owned by someone else (the service, the attendee): not part of the sender's value.
     ignore: bool = False

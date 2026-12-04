@@ -1,65 +1,72 @@
-"""The container settings a list's definition consists of, and how two of them compare.
+"""The container settings a list's definition consists of, in the order a replay writes them.
 
 A list's settings are the members :meth:`List.ensure_settings
 <office365.sharepoint.lists.list.List.ensure_settings>` writes and :meth:`List.definition
-<office365.sharepoint.lists.list.List.definition>` captures. They are a *definition* fact rather
-than a member of the model -- ``SP.List`` declares them individually, and which of them a replay
-carries is a choice this vocabulary states once, for both readers.
+<office365.sharepoint.lists.list.List.definition>` captures. ``SP.List`` declares each of them,
+and each says how it reads back (``@odata(compare=Compare(...))``) -- but *which* of them a
+replay carries, in what order, and when one of them cannot be sent is a fact about the set:
+a limit is written after the flag it exists under, a library-only setting is skipped on a list,
+a setting that names columns waits for them. Those three are relations between members, so
+they are stated once, as one table, and the containers below are projections of it.
 """
 
 from __future__ import annotations
 
-from office365.sharepoint.fields.schema import formula_comparable
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
 
 __all__ = [
     "LIBRARY_ONLY_SETTINGS",
-    "SETTING_DEPENDS_ON",
+    "SETTINGS",
+    "SETTINGS_BY_NAME",
     "SETTING_ORDER",
     "VALIDATION_SETTINGS",
-    "comparable_setting",
+    "Setting",
 ]
 
-#: The container settings a list's definition consists of, in the order the service accepts
-#: them: versioning before its limits, not for tidiness but because a limit whose flag is
-#: absent is refused outright ("Versioning must be enabled and the number of major versions
-#: must be between 1 and 50000"). Each one is a member ``SP.List`` stamps ``DEFINITION``.
-SETTING_ORDER = (
-    "EnableVersioning",
-    "EnableMinorVersions",
-    "MajorVersionLimit",
-    "MajorWithMinorVersionsLimit",
-    "ForceCheckout",
-    "EnableModeration",
-    "DraftVersionVisibility",
-    "EnableAttachments",
-    "ReadSecurity",
-    "WriteSecurity",
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting in a definition, and what must hold before a replay may write it."""
+
+    #: The member ``SP.List`` declares, under the name the service spells.
+    name: str
+    #: The flag this setting only exists under: the service refuses a limit whose versioning
+    #: flavour is off rather than ignoring it, so a limit with the flag off is skipped instead.
+    requires: Optional[str] = None
+    #: Whether only a document library carries it: a plain list rejects it ("The list does not
+    #: support minor versioning"), so it is neither captured nor replayed for one.
+    library_only: bool = False
+    #: Whether its value names columns, so it can only be written once those exist -- list
+    #: validation, and the message that carries its verdict to the user.
+    names_columns: bool = False
+
+
+#: In the order the service accepts them: versioning before its limits, the moderation flag
+#: before the policy that governs it, validation last because its formula names columns.
+SETTINGS: Tuple[Setting, ...] = (
+    Setting("EnableVersioning"),
+    Setting("EnableMinorVersions", library_only=True),
+    Setting("MajorVersionLimit", requires="EnableVersioning"),
+    Setting("MajorWithMinorVersionsLimit", requires="EnableMinorVersions", library_only=True),
+    Setting("ForceCheckout", library_only=True),
+    Setting("EnableModeration"),
+    Setting("DraftVersionVisibility"),
+    Setting("EnableAttachments"),
+    Setting("ReadSecurity"),
+    Setting("WriteSecurity"),
+    Setting("ValidationFormula", names_columns=True),
+    Setting("ValidationMessage", names_columns=True),
 )
 
-#: Settings only a document library carries: a plain list rejects them ("The list does not
-#: support minor versioning"), so they are neither captured nor replayed for one.
-LIBRARY_ONLY_SETTINGS = frozenset({"EnableMinorVersions", "MajorWithMinorVersionsLimit", "ForceCheckout"})
+#: The same rows, keyed by the name a caller holds.
+SETTINGS_BY_NAME: Dict[str, Setting] = {setting.name: setting for setting in SETTINGS}
 
-#: Settings whose value names columns, so they can only be written once those exist -- list
-#: validation and the message that carries its verdict to the user.
-VALIDATION_SETTINGS = ("ValidationFormula", "ValidationMessage")
+#: Every setting of a definition, in the order a replay writes them.
+SETTING_ORDER: Tuple[str, ...] = tuple(setting.name for setting in SETTINGS)
 
-#: A limit exists only while the versioning flavour it belongs to is on; the service refuses
-#: the write rather than ignoring it, so a limit whose flag is off is skipped instead.
-SETTING_DEPENDS_ON = {
-    "MajorVersionLimit": "EnableVersioning",
-    "MajorWithMinorVersionsLimit": "EnableMinorVersions",
-}
+#: The settings only a document library carries.
+LIBRARY_ONLY_SETTINGS = frozenset(setting.name for setting in SETTINGS if setting.library_only)
 
-
-def comparable_setting(name: str, value: object) -> object:
-    """A setting value in the form its own read-back takes, so that the two compare equal.
-
-    A list validation *formula* reads back re-spelled (whitespace, bracket style), which is why
-    it is folded through :func:`~office365.sharepoint.fields.schema.formula_comparable`; the
-    message beside it is prose and is compared as written. ``object`` in and out: a setting is
-    captured from one list, handed to another and compared for equality, never computed with.
-    """
-    if name == "ValidationFormula" and value is not None:
-        return formula_comparable(str(value))
-    return value
+#: The settings whose value names columns, written once those exist.
+VALIDATION_SETTINGS: Tuple[str, ...] = tuple(setting.name for setting in SETTINGS if setting.names_columns)

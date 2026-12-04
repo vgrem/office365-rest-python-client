@@ -54,7 +54,7 @@ from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.field import CHOICE_FIELD_TYPES, Field
 from office365.sharepoint.fields.item_schema import ItemSchema, TaxonomyColumn
 from office365.sharepoint.fields.lookup import FieldLookup
-from office365.sharepoint.fields.schema import FieldSchema, formula_comparable
+from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.files.system_object_type import FileSystemObjectType
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.lists.list import List
@@ -553,7 +553,7 @@ def test_a_formula_is_compared_undecorated() -> None:
         "<Formula>=IF(Title=&quot;&quot;,TRUE,FALSE)</Formula></Field>"
     )
     assert FieldSchema.comparable(written) == FieldSchema.comparable(stored)
-    assert formula_comparable('=IF([Title] = "",TRUE,FALSE)') == '=IF(Title="",TRUE,FALSE)'
+    assert FieldSchema.comparable(written)["formula"] == '=IF(Title="",TRUE,FALSE)'
 
 
 def test_a_choice_list_is_compared_as_its_options() -> None:

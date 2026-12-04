@@ -16,7 +16,7 @@ from office365.runtime.paths.service_operation import ServiceOperationPath
 from office365.runtime.queries.function import FunctionQuery
 from office365.runtime.queries.service_operation import ServiceOperationQuery
 from office365.runtime.types.collections import GuidCollection
-from office365.runtime.types.odata_property import DEFINITION, LINK, odata
+from office365.runtime.types.odata_property import DEFINITION, LINK, Compare, odata
 from office365.sharepoint.changes.collection import ChangeCollection
 from office365.sharepoint.changes.log_item_query import ChangeLogItemQuery
 from office365.sharepoint.changes.query import ChangeQuery
@@ -79,10 +79,8 @@ from office365.sharepoint.lists.render_data_parameters import RenderListDataPara
 from office365.sharepoint.lists.rules.rule import SPListRule
 from office365.sharepoint.lists.settings import (
     LIBRARY_ONLY_SETTINGS,
-    SETTING_DEPENDS_ON,
     SETTING_ORDER,
-    VALIDATION_SETTINGS,
-    comparable_setting,
+    SETTINGS_BY_NAME,
 )
 from office365.sharepoint.lists.version_policy_manager import VersionPolicyManager
 from office365.sharepoint.navigation.configured_metadata_item_col import (
@@ -927,7 +925,7 @@ class List(SecurableObject):
         # Container settings (versioning, content approval, attachments, item-level permissions,
         # validation) travel with the columns: a list created from its template alone keeps the
         # template defaults, so a moderated or version-limited source would lose that policy.
-        setting_names = [*SETTING_ORDER, *VALIDATION_SETTINGS]
+        setting_names = SETTING_ORDER
         self.ensure_properties(setting_names).execute_query()
 
         # Minor versions, their limit and required check-out exist only on document libraries,
@@ -1001,10 +999,11 @@ class List(SecurableObject):
         if read:
             self.ensure_properties(read, refresh=True).execute_query()
         wanted = {name: settings[name] for name in names if self._setting_is_writable(name, settings)}
+        schema = self._schema
         differing = {
             name: value
             for name, value in wanted.items()
-            if comparable_setting(name, self.properties.get(name)) != comparable_setting(name, value)
+            if schema.comparable(name, self.properties.get(name)) != schema.comparable(name, value)
         }
         if not differing:
             return {}
@@ -1020,10 +1019,12 @@ class List(SecurableObject):
 
     def _setting_is_writable(self, name: str, settings: Mapping[str, object]) -> bool:
         """Whether this list can carry the setting at all, given the definition's other values."""
-        if name in LIBRARY_ONLY_SETTINGS and not self.is_document_library:
+        setting = SETTINGS_BY_NAME.get(name)
+        if setting is None:
+            return True
+        if setting.library_only and not self.is_document_library:
             return False
-        dependency = SETTING_DEPENDS_ON.get(name)
-        return dependency is None or bool(settings.get(dependency))
+        return setting.requires is None or bool(settings.get(setting.requires))
 
     def _write_settings_together(self, settings: Dict[str, object]) -> bool:
         """Carry every setting in one entity update, so they land together or not at all."""
@@ -2347,7 +2348,7 @@ class List(SecurableObject):
             UserResource(self.context, ResourcePath("TitleResource", self.resource_path)),
         )
 
-    @odata(name="ValidationFormula", facet=DEFINITION)
+    @odata(name="ValidationFormula", facet=DEFINITION, compare=Compare(format="formula"))
     @property
     def validation_formula(self) -> Optional[str]:
         """Specifies the data validation criteria for a list item."""

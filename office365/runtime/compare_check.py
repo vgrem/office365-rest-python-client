@@ -19,7 +19,7 @@ from office365.runtime.types.odata_property import Compare, ODataPropertyMeta
 
 _COLLECTION = (ClientValueCollection, list, tuple, set)
 #: What each named format can be applied to.
-_FORMAT_TYPES = {"date": (str, datetime), "wall-clock": (str,), "text": (str,)}
+_FORMAT_TYPES = {"date": (str, datetime), "wall-clock": (str,), "text": (str,), "formula": (str,)}
 
 
 def _origin(declared: Any) -> Any:

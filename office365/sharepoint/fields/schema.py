@@ -15,11 +15,12 @@ validated against the spec.
 
 from __future__ import annotations
 
-import re
 from copy import deepcopy
 from types import MappingProxyType
 from typing import Iterable, Mapping, Optional, Tuple
 from xml.etree import ElementTree
+
+from office365.runtime.odata.comparable import FORMATS
 
 #: The attributes that name a definition's *origin*: the web/list it was copied from
 #: and that copy's schema version. Replaying them elsewhere is rejected by the
@@ -38,24 +39,20 @@ CONTAINER_ATTRIBUTES = frozenset({LIST_ATTRIBUTE, "ListId", "WebId", "SourceID"}
 #: keeps its labels in.
 SERVER_ASSIGNED_ATTRIBUTES = frozenset({"ID", "ColName", "RowOrdinal", "TextField"})
 
-#: The parts of a schema that hold a formula, compared undecorated (see
-#: :func:`formula_comparable`).
+#: The parts of a schema that hold a formula, compared undecorated (see ``_FORMULA``).
 _FORMULA_NAMES = frozenset({"formula", "validationformula"})
 
-#: SharePoint rewrites a formula on write (it dropped the brackets around a column
-#: reference: ``=IF([Title]="",TRUE,FALSE)`` was stored as ``=IF(Title="",TRUE,FALSE)``),
-#: so a formula compared with its read-back has to drop the decoration first.
-_FORMULA_NOISE = re.compile(r"[\s\[\]]")
-
-
-def formula_comparable(value: str) -> str:
-    """A formula as its own read-back spells it: without brackets or whitespace."""
-    return _FORMULA_NOISE.sub("", value)
+#: How a formula is compared, named once in :data:`~office365.runtime.odata.comparable.FORMATS`:
+#: SharePoint rewrites one on write (it dropped the brackets around a column reference:
+#: ``=IF([Title]="",TRUE,FALSE)`` was stored as ``=IF(Title="",TRUE,FALSE)``), so a formula
+#: compared with its read-back drops the decoration first -- the same reduction a list's
+#: settings take, asked of ``@odata(compare=Compare(format="formula"))``.
+_FORMULA = FORMATS["formula"]
 
 
 def _comparable_part(name: str, value: str) -> str:
     """A schema attribute in the form its own read-back takes."""
-    return formula_comparable(value) if name.lower() in _FORMULA_NAMES else value
+    return _FORMULA(value) if name.lower() in _FORMULA_NAMES else value
 
 
 class FieldSchema:
@@ -93,7 +90,7 @@ class FieldSchema:
 
         Attributes travel as ``"attribute <name>"`` and the value-bearing children as
         ``"choices"``, ``"field references"``, ``"formula"``, ... -- a formula compared as
-        :func:`formula_comparable` spells it, everything else as its own text.
+        its own read-back's spelling (see ``_FORMULA``), everything else as its own text.
 
         Args:
             schema_xml: The ``SchemaXml`` to read.
@@ -123,7 +120,7 @@ class FieldSchema:
             elif tag == "FIELDREFS":
                 comparable["field references"] = schema.field_reference_names
             elif tag.lower() in _FORMULA_NAMES:
-                comparable[tag.lower()] = formula_comparable(text)
+                comparable[tag.lower()] = _FORMULA(text)
             else:
                 comparable[tag.lower()] = text.strip()
         return comparable

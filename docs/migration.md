@@ -1161,18 +1161,28 @@ provisioning replays it as **one entity update**: every differing property is se
   behind a `200` per survivor.
 
 The server canonicalizes a validation formula (`=IF([Title]="",FALSE,TRUE)` reads
-back as `=IF(Title="",FALSE,TRUE)`), so `verify_list_structure` compares it with
-whitespace and brackets stripped and reports any other difference as a
-`settings_mismatch`.
+back as `=IF(Title="",FALSE,TRUE)`), so a comparison of two lists' settings strips
+whitespace and brackets before it decides, and reports any other difference as a
+`settings_mismatch`. That fold is the model's, not the migration's:
+`List.validation_formula` declares it on itself, as
+`@odata(compare=Compare(format="formula"))`, and `ListDefinition.diff` asks the
+declaration — `TypeSchema.of(List).comparable(name, value)` — so the reduction that
+compares a captured list with its target is the one that compares any two `List`
+documents.
 
 All twelve names are declared on `List` by the model — `TypeSchema.of(List)` answers
 each of them, and none is read-only — so the vocabulary is the library's, and it lives
-in `office365/sharepoint/lists/settings.py` beside the definition it describes:
-`SETTING_ORDER`, `VALIDATION_SETTINGS`, `LIBRARY_ONLY_SETTINGS`, `SETTING_DEPENDS_ON`
-and `comparable_setting`. The module's docstring is the reason it is a module: which
-settings a definition consists of is a fact about the definition, read by
-`List.definition`, `List.ensure_settings` and `ListDefinition.diff` alike — and the
-last of those cannot reach into `list.py`, which imports it.
+in `office365/sharepoint/lists/settings.py` beside the definition it describes: one
+`SETTINGS` table of `Setting(name, requires=…, library_only=…, names_columns=…)` rows,
+in the order the service accepts them, and three projections of it — `SETTING_ORDER`,
+`LIBRARY_ONLY_SETTINGS` and `VALIDATION_SETTINGS`. A row states the whole of one
+setting because what a replay needs to know about it are relations *between* members —
+`MajorVersionLimit` exists only under `EnableVersioning`, and the service refuses it
+rather than ignoring it — and a relation has no member to be declared on. The module's
+docstring is the reason it is a module: which settings a definition consists of is a
+fact about the definition, read by `List.definition`, `List.ensure_settings` and
+`ListDefinition.diff` alike — and the last of those cannot reach into `list.py`, which
+imports it.
 
 ### Site settings
 

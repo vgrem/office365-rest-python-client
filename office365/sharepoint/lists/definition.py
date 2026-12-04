@@ -36,7 +36,6 @@ from office365.sharepoint.contenttypes.content_type import ContentType
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.lists.base_type import is_document_library
-from office365.sharepoint.lists.settings import comparable_setting
 from office365.sharepoint.views.view import View
 
 if TYPE_CHECKING:
@@ -76,6 +75,13 @@ CAPTURE_COLUMNS = [
     *TypeSchema.of(Field).columns_of_facet(PROVENANCE),
     "AllowMultipleValues",
 ]
+
+
+def _list_schema() -> TypeSchema:
+    """``SP.List``'s declarations, asked at call time: ``list.py`` imports this module."""
+    from office365.sharepoint.lists.list import List
+
+    return TypeSchema.of(List)
 
 
 @dataclass
@@ -316,10 +322,11 @@ class ListDefinition:
             elif item.view.custom_formatter != counterpart.view.custom_formatter:
                 view_formatting.append(title)
 
+        schema = _list_schema()
         setting_differences = [
             SettingDelta(name=name, wanted=value, found=target.settings.get(name))
             for name, value in self.settings.items()
-            if comparable_setting(name, value) != comparable_setting(name, target.settings.get(name))
+            if schema.comparable(name, value) != schema.comparable(name, target.settings.get(name))
         ]
 
         return DefinitionDiff(

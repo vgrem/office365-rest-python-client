@@ -44,6 +44,7 @@ _MARKUP_BLOCK = re.compile(r"<(head|style|script)\b.*?</\1\s*>", re.IGNORECASE |
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
+_FORMULA_NOISE = re.compile(r"[\s\[\]]")
 
 
 def _date(value: str) -> str:
@@ -70,12 +71,35 @@ def _text(value: str) -> str:
     return _SPACE.sub(" ", html.unescape(_TAG.sub(" ", stripped))).strip()
 
 
+def _formula(value: str) -> str:
+    """An expression reduced to its tokens: the service re-spells the decoration around them."""
+    return _FORMULA_NOISE.sub("", value)
+
+
 #: The reductions a ``Compare(format=...)`` may name.
-FORMATS: Mapping[str, Callable[[str], str]] = {"date": _date, "wall-clock": _wall_clock, "text": _text}
+FORMATS: Mapping[str, Callable[[str], str]] = {
+    "date": _date,
+    "wall-clock": _wall_clock,
+    "text": _text,
+    "formula": _formula,
+}
 
 
 def _order(item: Any) -> str:
     return json.dumps(item, sort_keys=True, default=str)
+
+
+def reduce_value(value: Any, rule: Optional[Compare] = None) -> Any:
+    """One spelled value under its field's rule; the items of a list under the same rule."""
+    if isinstance(value, str):
+        value = value.strip()
+        if rule is not None and rule.casefold:
+            value = value.casefold()
+        return FORMATS[rule.format](value) if rule is not None and rule.format else value
+    if isinstance(value, list):
+        items: List[Any] = [item for item in (reduce_value(item, rule) for item in value) if item]
+        return sorted(items, key=_order) if rule is not None and rule.unordered else items
+    return value
 
 
 class ComparableProfile(JsonProfile):
@@ -104,7 +128,7 @@ class ComparableProfile(JsonProfile):
         form: Dict[str, Any] = {}
         for name, value in spelled.items():
             rule = rules.get(name)
-            reduced = self._reduce(value, rule)
+            reduced = reduce_value(value, rule)
             if reduced:
                 form[name] = reduced
         # Nobody: a value without what identifies it says nothing, and a default must not make it
@@ -120,19 +144,6 @@ class ComparableProfile(JsonProfile):
             if filled:
                 form[name] = filled
         return form
-
-    @staticmethod
-    def _reduce(value: Any, rule: Optional[Compare] = None) -> Any:
-        """One spelled value under its field's rule; the items of a list under the same rule."""
-        if isinstance(value, str):
-            value = value.strip()
-            if rule is not None and rule.casefold:
-                value = value.casefold()
-            return FORMATS[rule.format](value) if rule is not None and rule.format else value
-        if isinstance(value, list):
-            items: List[Any] = [item for item in (ComparableProfile._reduce(item, rule) for item in value) if item]
-            return sorted(items, key=_order) if rule is not None and rule.unordered else items
-        return value
 
 
 #: The comparable form: ``entity.to_json(COMPARABLE)``.
