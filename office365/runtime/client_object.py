@@ -329,6 +329,25 @@ class ClientObject:
         self.context.load(self)
         return self
 
+    def get_default(self) -> Self:
+        """Retrieve this object with the projection its own type declares.
+
+        CSOM states this read as ``context.Load(x, e => e.Name)``: an expression beside the
+        object. Here the expression is written on the type instead, member by member, as
+        ``@odata(default=<rank>)``, so the call site names no columns at all::
+
+            web = client.web.get_default().execute_query()
+
+        ``get_default`` is :meth:`get` and :meth:`select_default` in one call, because that
+        pair is the whole of a plain read -- the columns are the type's answer, not the
+        caller's. A caller with a projection of its own chains :meth:`select` after
+        :meth:`get`, which is the same request with a different name list.
+
+        Returns:
+            The current instance for method chaining
+        """
+        return self.get().select_default()
+
     def get_or_none(self) -> Self:
         """Queue a read that tolerates a missing entity.
 

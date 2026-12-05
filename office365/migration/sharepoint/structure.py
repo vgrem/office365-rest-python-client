@@ -61,8 +61,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from office365.migration.map import ContentTypeMap
 from office365.migration.offline import offline_sharepoint_context
 from office365.runtime.client_request_exception import ClientRequestException, refusal
-from office365.runtime.schema import TypeSchema
-from office365.runtime.types.odata_property import PROVENANCE
 from office365.sharepoint.contenttypes.content_type import ContentType
 from office365.sharepoint.fields.field import Field
 from office365.sharepoint.fields.schema import (
@@ -517,17 +515,7 @@ def _reconcile_field_links(targets: "List[Tuple[ContentType, List[str]]]", avail
 # the list and lossy for the web. These helpers name the loss.
 
 #: Web field properties needed to tell a user-facing column from a system one: the verdict is
-#: :attr:`~office365.sharepoint.fields.field.Field.is_user_defined`, and its flags are the
-#: ``provenance`` facet.
-_WEB_FIELD_SELECT = list(TypeSchema.of(Field).columns_of_facet(PROVENANCE))
-
-#: Web content type properties needed to compare presence (ids are not preserved): the name it
-#: answers to, and whether the platform hides it. Both roles are declared on the members, so a
-#: rename on ``ContentType`` reaches this projection.
-_WEB_CONTENT_TYPE_SELECT = [
-    *TypeSchema.of(ContentType).identities,
-    *TypeSchema.of(ContentType).columns_of_facet(PROVENANCE),
-]
+#: :attr:`~office365.sharepoint.fields.field.Field.is_user_defined`.
 
 #: Names listed inline in a note before it is truncated.
 _MAX_WEB_SCOPE_NAMES = 5
@@ -556,14 +544,24 @@ class WebScopeStructure:
 
 
 def _web_scope_columns(web: Web) -> List[str]:
-    """The user-facing column names registered on ``web`` (one projected GET)."""
-    loaded = web.fields.select(_WEB_FIELD_SELECT).get().execute_query()
+    """The user-facing column names registered on ``web`` (one projected GET).
+
+    ``get_default`` asks for what ``Field`` ranks as the read of a field -- its internal name
+    and the flags :attr:`Field.is_user_defined` weighs -- because that is the whole of what
+    this pass looks at. No name is spelled here: the type keeps the list.
+    """
+    loaded = web.fields.get_default().execute_query()
     return sorted(column.internal_name for column in loaded if column.is_user_defined and column.internal_name)
 
 
 def _web_scope_content_types(web: Web) -> List[str]:
-    """The content type names registered on ``web`` (one projected GET)."""
-    loaded = web.content_types.select(_WEB_CONTENT_TYPE_SELECT).get().execute_query()
+    """The content type names registered on ``web`` (one projected GET).
+
+    Presence is compared by name, since the server assigns a replayed content type a fresh
+    identifier: the name and the platform's ``Hidden`` flag are the two columns
+    ``ContentType`` ranks, so ``get_default`` is the projection.
+    """
+    loaded = web.content_types.get_default().execute_query()
     return sorted({content_type.name for content_type in loaded.visible if content_type.name})
 
 

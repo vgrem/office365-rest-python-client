@@ -573,6 +573,22 @@ class ClientObjectCollection(ClientObject, Generic[ClientObjectT]):
         self.context.after_execute(_capture_headers, include_response=True).after_execute(_loaded)
         return self
 
+    def get_default(self) -> Self:
+        """Load the collection selecting what its item type says a read of one asks for.
+
+        The counterpart of :meth:`ClientObject.get_default` for a feed: the rows are asked
+        for with the columns their type ranks, so a listing names none of them::
+
+            messages = client.me.messages.get_default().execute_query()
+
+        Deferred like :meth:`get` -- the request goes out on ``execute_query()`` -- and it
+        adds no projection when the item type ranks nothing.
+
+        Returns:
+            The current instance for method chaining
+        """
+        return self.get().select_default()
+
     # The list command, following paging to the end: no command word of its own, so a
     # caller that has ``--all`` reaches this entry point and one that does not keeps
     # ``get``. Declared, not inferred, because the two differ in paging and not in role.

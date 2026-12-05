@@ -312,8 +312,10 @@ class odata(dict):
 
     The number is the column's rank rather than a flag because the first column of a table
     is the one a reader scans: a name leads, a timestamp follows, and which is which is a
-    decision about this type. ``TypeSchema.of(model).defaults`` is the answer and
-    ``select_default()`` is the only place it becomes a request. A member a base class
+    decision about this type. ``TypeSchema.of(model).defaults`` is the answer, and
+    ``get_default()`` is the one call that turns it into a request: a read queued with the
+    type's own projection, the way CSOM's ``Load(x, e => e.Name)`` states the expression
+    beside the object. A member a base class
     declares is inherited with its rank, which is why a drive item's name is stated once; a
     member a subclass restates says for itself.
 

@@ -344,7 +344,9 @@ def test_a_capture_reads_nothing_it_did_not_ask_for():
     """A read of a member outside the capture's select is a blind spot, not a lazy load."""
     selected = {
         "field": set(CAPTURE_COLUMNS),
-        "column": set(structure_module._WEB_FIELD_SELECT),
+        # ``_web_scope_columns`` asks for the read ``Field`` declares, so the flags
+        # ``is_user_defined`` weighs are in the request by rank rather than by a list here.
+        "column": set(TypeSchema.of(Field).defaults),
     }
 
     missed = [
@@ -396,7 +398,7 @@ def test_a_capture_asks_for_declared_columns_only():
     # ``SP.Field`` does not carry the flag -- ``SP.FieldLookup`` does -- so a capture of any
     # column reads it off the row. Declaring it on ``Field`` would make this test say so.
     assert set(CAPTURE_COLUMNS) - faceted == _READ_FROM_THE_ROW
-    assert set(structure_module._WEB_FIELD_SELECT) <= faceted
+    assert set(TypeSchema.of(Field).defaults) <= faceted
     assert "AllowMultipleValues" in TypeSchema.of(FieldLookup).properties
 
 

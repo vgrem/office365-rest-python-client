@@ -7,7 +7,7 @@ from typing_extensions import Self
 from office365.runtime.client_value_collection import ClientValueCollection
 from office365.runtime.paths.resource_path import ResourcePath
 from office365.runtime.queries.service_operation import ServiceOperationQuery
-from office365.runtime.types.odata_property import PROVENANCE, key, odata
+from office365.runtime.types.odata_property import key, odata
 from office365.sharepoint.contenttypes.content_type_id import ContentTypeId
 from office365.sharepoint.contenttypes.fieldlinks.collection import FieldLinkCollection
 from office365.sharepoint.entity import Entity
@@ -223,7 +223,7 @@ class ContentType(Entity):
         """
         return is_custom_content_type_id(self.string_id)
 
-    @odata(name="Name", identity=True)
+    @odata(name="Name", default=1)
     @property
     def name(self) -> Optional[str]:
         """Gets the name of the content type."""
@@ -300,7 +300,7 @@ class ContentType(Entity):
         """Sets the group of the content type."""
         self.set_property("Group", value)
 
-    @odata(name="Hidden", facet=PROVENANCE)
+    @odata(name="Hidden", default=2)
     @property
     def hidden(self) -> Optional[bool]:
         """Specifies whether the content type is unavailable for creation or usage directly from a user interface."""

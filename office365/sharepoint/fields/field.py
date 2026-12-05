@@ -445,13 +445,13 @@ class Field(Entity):
         """Sets a value that specifies the field group."""
         self.set_property("Group", val)
 
-    @odata(name="InternalName", readonly=True, facet=PROVENANCE)
+    @odata(name="InternalName", readonly=True, facet=PROVENANCE, default=1)
     @property
     def internal_name(self) -> Optional[str]:
         """Gets a value that specifies the field internal name."""
         return self.properties.get("InternalName", None)
 
-    @odata(name="CanBeDeleted", readonly=True, facet=PROVENANCE)
+    @odata(name="CanBeDeleted", readonly=True, facet=PROVENANCE, default=2)
     @property
     def can_be_deleted(self) -> Optional[bool]:
         """Gets a value that specifies whether the field can be deleted"""
@@ -497,7 +497,7 @@ class Field(Entity):
         """
         return self.properties.get("Filterable", None)
 
-    @odata(name="FromBaseType", readonly=True, facet=PROVENANCE)
+    @odata(name="FromBaseType", readonly=True, facet=PROVENANCE, default=3)
     @property
     def from_base_type(self) -> Optional[bool]:
         """
@@ -514,7 +514,7 @@ class Field(Entity):
         """
         return self.properties.get("JSLink", None)
 
-    @odata(name="Hidden", facet=PROVENANCE)
+    @odata(name="Hidden", facet=PROVENANCE, default=4)
     @property
     def hidden(self) -> Optional[bool]:
         """
@@ -690,7 +690,7 @@ class Field(Entity):
         """Gets the Scope property"""
         return self.properties.get("Scope", None)
 
-    @odata(name="Sealed", facet=PROVENANCE)
+    @odata(name="Sealed", facet=PROVENANCE, default=5)
     @property
     def sealed(self) -> Optional[bool]:
         """Gets the Sealed property"""
