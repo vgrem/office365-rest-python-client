@@ -7,6 +7,17 @@ A report cannot take that position -- a note about a web with no address names n
 -- and the run did reach a site, so that site's base URL is the address an operator can
 act on.
 
+:func:`web_url` is :attr:`Web.absolute_url <office365.sharepoint.webs.web.Web.absolute_url>`
+and, when that answers nothing, the address the context was bound to -- which is why it
+reads a web and a context in one line.
+
+What it is *not* is a general answer to "where is this web?": ``_own_url`` in
+:mod:`office365.migration.sharepoint.resolvers` is the same reader without the fallback,
+because its three callers decide which site a context is rooted at, and a subsite that
+fell back to the site it hangs from would make the child the parent. These callers write
+notes, not structure, and each reaches its web through a context rooted at that web -- so
+the fallback names the same web, and names something where ``None`` would name nothing.
+
 One expression, because five modules ask the question: branding, web settings, site
 verification, navigation rewriting and the resolver's failure messages all write a note
 that has to say *which* web it is about.
