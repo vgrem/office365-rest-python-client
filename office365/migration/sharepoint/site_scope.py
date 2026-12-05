@@ -34,9 +34,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
+from office365.runtime.schema import TypeSchema
+
 if TYPE_CHECKING:
     from office365.sharepoint.client_context import ClientContext
     from office365.sharepoint.features.feature import Feature
+    from office365.sharepoint.webs.regional_settings import RegionalSettings
     from office365.sharepoint.webs.web import Web
 
 logger = logging.getLogger(__name__)
@@ -51,21 +54,6 @@ __all__ = [
 
 #: How many feature/regional names a single note spells out before counting the rest.
 _MAX_NAMES_IN_NOTE = 5
-
-#: Regional properties that change how values render or filter. A property the
-#: server does not return is ``None`` on both sides, which compares equal.
-_REGIONAL_PROPERTIES = (
-    "LocaleId",
-    "WorkDays",
-    "FirstDayOfWeek",
-    "FirstWeekOfYear",
-    "CalendarType",
-    "AdjustHijriDays",
-    "DateSeparator",
-    "TimeSeparator",
-    "Time24",
-    "DateFormat",
-)
 
 
 def _normalized(feature_id: Optional[str]) -> str:
@@ -86,21 +74,28 @@ def _read_features(collection: Any) -> List[str]:
 
 
 def _read_regional(web: "Web") -> Dict[str, Any]:
-    """The comparable regional settings of ``web``, plus the time zone's identity."""
-    settings = web.regional_settings.get().execute_query()
-    values: Dict[str, Any] = {name: settings.properties.get(name) for name in _REGIONAL_PROPERTIES}
+    """The comparable regional settings of ``web``, plus the time zone's identity.
+
+    Which settings are comparable is what ``RegionalSettings`` ranks as its plain read
+    (``@odata(default=)``), so this reader names no property and the request carries the
+    projection. A value the server does not return is ``None`` on both sides, which compares
+    equal.
+    """
+    settings = web.regional_settings.get_default().execute_query()
+    names = TypeSchema.of(type(settings)).defaults
+    values: Dict[str, Any] = {name: settings.properties.get(name) for name in names}
     values["TimeZoneId"], values["TimeZone"] = _read_time_zone(settings)
     return values
 
 
-def _read_time_zone(settings: Any) -> Tuple[Optional[int], Optional[str]]:
+def _read_time_zone(settings: "RegionalSettings") -> Tuple[Optional[int], Optional[str]]:
     """``(id, description)`` of the web's time zone, or ``(None, None)`` if unreadable."""
     try:
-        zone = settings.time_zone.get().execute_query()
+        zone = settings.time_zone.get_default().execute_query()
     except Exception as e:  # noqa: BLE001 — a time zone that cannot be read is not a finding
         logger.debug("read time zone failed: %s", e)
         return None, None
-    return zone.properties.get("Id"), zone.properties.get("Description")
+    return zone.id, zone.description
 
 
 @dataclass

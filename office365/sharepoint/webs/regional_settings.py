@@ -11,9 +11,15 @@ from office365.sharepoint.webs.time_zone import TimeZone, TimeZoneCollection
 
 
 class RegionalSettings(Entity):
-    """Represents regional settings that are used on the server that is running SharePoint Server."""
+    """Represents regional settings that are used on the server that is running SharePoint Server.
 
-    @odata(name="AdjustHijriDays")
+    Ten members are ranked (``@odata(default=)``) -- the ones that change how a value renders or
+    filters (locale, calendar, separators, date and time format). ``get_default()`` therefore reads
+    exactly the comparable projection of a web's regional settings, and a caller that wants the
+    whole entity still asks with ``get()``.
+    """
+
+    @odata(name="AdjustHijriDays", default=6)
     @property
     def adjust_hijri_days(self) -> Optional[int]:
         """Specifies the number of days to extend or reduce the current month in Hijri calendars on the site"""
@@ -31,7 +37,7 @@ class RegionalSettings(Entity):
         """Specifies the string that is used to represent time before midday on the site"""
         return self.properties.get("AM", None)
 
-    @odata(name="CalendarType")
+    @odata(name="CalendarType", default=5)
     @property
     def calendar_type(self) -> Optional[CalendarType]:
         """Specifies the calendar type that SHOULD be used when processing date values on the site"""
@@ -53,13 +59,13 @@ class RegionalSettings(Entity):
         """Gets the language code identifier (LCID) for the collation rules that are used on the site"""
         return self.properties.get("CollationLCID", None)
 
-    @odata(name="DateFormat")
+    @odata(name="DateFormat", default=10)
     @property
     def date_format(self) -> Optional[int]:
         """Gets the date format that is used on the server."""
         return self.properties.get("DateFormat", None)
 
-    @odata(name="DateSeparator")
+    @odata(name="DateSeparator", default=7)
     @property
     def date_separator(self) -> Optional[str]:
         """Gets the separator that is used for dates on the server."""
@@ -77,7 +83,7 @@ class RegionalSettings(Entity):
         """Gets the separator that is used in grouping digits."""
         return self.properties.get("DigitGrouping", None)
 
-    @odata(name="FirstDayOfWeek")
+    @odata(name="FirstDayOfWeek", default=3)
     @property
     def first_day_of_week(self) -> Optional[int]:
         """Specifies the first day of the week used in calendars on the server.
@@ -93,7 +99,7 @@ class RegionalSettings(Entity):
         """
         return self.properties.get("FirstDayOfWeek", None)
 
-    @odata(name="FirstWeekOfYear")
+    @odata(name="FirstWeekOfYear", default=4)
     @property
     def first_week_of_year(self) -> Optional[int]:
         """Specifies the first week of the year used in calendars on the server.
@@ -127,7 +133,7 @@ class RegionalSettings(Entity):
         items in a list will appear as "1,2,3,4"."""
         return self.properties.get("ListSeparator", None)
 
-    @odata(name="LocaleId")
+    @odata(name="LocaleId", default=1)
     @property
     def locale_id(self) -> Optional[int]:
         """Gets the locale identifier in use on the server."""
@@ -171,7 +177,7 @@ class RegionalSettings(Entity):
         if the symbol is "," the number 123456789 would appear as "123,456,789"."""
         return self.properties.get("ThousandSeparator", None)
 
-    @odata(name="WorkDays")
+    @odata(name="WorkDays", default=2)
     @property
     def work_days(self) -> Optional[int]:
         """Gets a number that represents the work days of Web site calendars."""
@@ -203,7 +209,7 @@ class RegionalSettings(Entity):
             LanguageCollection(self.context, ResourcePath("InstalledLanguages", self.resource_path)),
         )
 
-    @odata(name="Time24")
+    @odata(name="Time24", default=9)
     @property
     def time24(self) -> Optional[bool]:
         """Gets the Time24 property"""
@@ -215,7 +221,7 @@ class RegionalSettings(Entity):
         """Gets the TimeMarkerPosition property"""
         return self.properties.get("TimeMarkerPosition", None)
 
-    @odata(name="TimeSeparator")
+    @odata(name="TimeSeparator", default=8)
     @property
     def time_separator(self) -> Optional[str]:
         """Gets the TimeSeparator property"""

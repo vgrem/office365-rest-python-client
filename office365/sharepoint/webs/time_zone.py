@@ -16,7 +16,11 @@ from office365.sharepoint.webs.time_zone_information import TimeZoneInformation
 
 
 class TimeZone(Entity):
-    """Represents the time zone setting that is implemented on a SharePoint Web site."""
+    """Represents the time zone setting that is implemented on a SharePoint Web site.
+
+    A time zone is named by two members -- its ``Id`` and its ``Description`` (ranked 1 and 2),
+    which is what ``get_default()`` reads and what a comparison of two sites holds.
+    """
 
     @site_access(SiteLevel.READ)
     def local_time_to_utc(self, date: datetime) -> ClientResult[datetime]:
@@ -40,13 +44,13 @@ class TimeZone(Entity):
         self.context.add_query(qry)
         return self
 
-    @odata(name="Id")
+    @odata(name="Id", default=1)
     @property
     def id(self) -> Optional[int]:
         """Gets the identifier of the time zone."""
         return self.properties.get("Id", None)
 
-    @odata(name="Description")
+    @odata(name="Description", default=2)
     @property
     def description(self) -> Optional[str]:
         """Gets the description of the time zone."""
