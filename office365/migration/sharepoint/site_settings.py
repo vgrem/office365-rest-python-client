@@ -40,7 +40,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, List, Optional
 
-from office365.migration.sharepoint.site_address import web_url
 from office365.runtime.client_request_exception import ClientRequestException, refusal
 from office365.runtime.schema import TypeSchema
 from office365.sharepoint.permissions import SiteLevel, site_access
@@ -147,7 +146,7 @@ def apply_web_settings(source_web: "Web", target_web: "Web", *, preserve: bool =
         target_web: The target web to write them to.
         preserve: ``False`` leaves the target web untouched.
     """
-    url = web_url(target_web)
+    url = target_web.context.base_url
     if not preserve:
         return WebSettingsReport(url=url)
     source = _read(source_web)
@@ -174,7 +173,7 @@ def verify_web_settings(source_web: "Web", target_web: "Web") -> List[str]:
     """
     source = _read(source_web)
     target = _read(target_web)
-    url = web_url(target_web)
+    url = target_web.context.base_url
     notes: List[str] = []
     for name, value in source.items():
         if target.get(name) == value:

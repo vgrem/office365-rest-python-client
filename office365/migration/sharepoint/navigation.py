@@ -21,7 +21,6 @@ from __future__ import annotations
 from typing import Iterable
 from urllib.parse import urlparse
 
-from office365.migration.sharepoint.site_address import web_url
 from office365.sharepoint.navigation.navigation import Navigation
 from office365.sharepoint.navigation.nodes.collection import NavigationNodeCollection
 from office365.sharepoint.navigation.nodes.creationinformation import (
@@ -39,7 +38,7 @@ def capture_navigation(web) -> Navigation:
 
 def _prefixes(source_web, target_web) -> tuple[str, str]:
     """The source/target web URL prefixes (absolute and server-relative) to rewrite."""
-    return web_url(source_web).rstrip("/"), web_url(target_web).rstrip("/")
+    return source_web.context.base_url.rstrip("/"), target_web.context.base_url.rstrip("/")
 
 
 def _rewrite_url(url: str, source: str, target: str) -> str:

@@ -30,7 +30,6 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from office365.migration.sharepoint.site_address import web_url
 from office365.sharepoint.permissions import SiteLevel, site_access
 
 if TYPE_CHECKING:
@@ -195,7 +194,7 @@ def apply_web_branding(source_web: "Web", target_web: "Web", *, preserve: bool =
         target_web: The target web to write it to.
         preserve: ``False`` leaves the target web untouched.
     """
-    url = web_url(target_web)
+    url = target_web.context.base_url
     if not preserve:
         return WebBrandingReport(url=url)
     source = WebBranding.capture(source_web)
@@ -243,7 +242,7 @@ def verify_web_branding(source_web: "Web", target_web: "Web") -> List[str]:
     target = WebBranding.capture(target_web)
     wanted = source.rebased(source.web_path, target.web_path)
     current = dict(target.values())
-    url = web_url(target_web)
+    url = target_web.context.base_url
     notes: List[str] = []
     for name, value in wanted.values():
         if (value or "") == (current[name] or ""):
