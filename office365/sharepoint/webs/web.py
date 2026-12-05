@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Callable, Dict, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union
 from uuid import UUID
 
 from typing_extensions import Self
@@ -127,7 +127,6 @@ from office365.sharepoint.webs.information_collection import WebInformationColle
 from office365.sharepoint.webs.modernize_homepage_result import ModernizeHomepageResult
 from office365.sharepoint.webs.multilingual_settings import MultilingualSettings
 from office365.sharepoint.webs.regional_settings import RegionalSettings
-from office365.sharepoint.webs.settings import WEB_SETTINGS
 from office365.sharepoint.webs.sp_focal_point import SPFocalPoint
 from office365.sharepoint.webs.subweb_query import SubwebQuery
 from office365.sharepoint.webs.templates.collection import WebTemplateCollection
@@ -1140,15 +1139,6 @@ class Web(SecurableObject):
             template_type (ListTemplateType): Specifies the list server template of the list.
         """
         return self.lists.ensure_list(title, description, template_type)
-
-    @property
-    def settings(self) -> Dict[str, object]:
-        """The web-scope settings a copy carries, as this web has them loaded.
-
-        A projection of what was read, so it sends nothing: ask for them with
-        ``select(list(WEB_SETTINGS))`` and read this back after ``execute_query()``.
-        """
-        return {name: self.properties.get(name) for name in WEB_SETTINGS}
 
     @site_access(SiteLevel.MANAGE)
     def ensure_edu_class_setup(self, bypass_for_automation):
@@ -2893,7 +2883,7 @@ class Web(SecurableObject):
         """Gets the DefaultNewPageTemplateId property"""
         return self.properties.get("DefaultNewPageTemplateId", None)
 
-    @odata(name="Description")
+    @odata(name="Description", default=3)
     @property
     def description(self) -> Optional[str]:
         """Gets the Description property"""

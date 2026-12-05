@@ -2,12 +2,13 @@
 
 Replaying a list's structure reproduces its columns, content types and views — never the
 web that hosts them, so a migrated site would otherwise keep the *target* web's identity.
-Two of that web's members are plain writable strings over REST and are what a user actually
-sees (site header, search results, the site card), so they are copied rather than left
-silently source-specific: ``Title`` and ``Description``.
+A web's plain read is what a visitor sees there (site header, search results, the site card),
+and the writable half of it is a handful of plain strings over REST, so a copy carries those
+rather than leaving them silently source-specific.
 
-Which members those are, and what an unset value compares as, is
-:mod:`office365.sharepoint.webs.settings`'s to state. Writing them is the library's own
+Which members those are is the type's own answer — the columns ``SP.Web`` ranks for a plain
+read (``@odata(default=)``), narrowed to the ones a write may send — so no list is spelled
+here and the request carries the projection. Writing them is the library's own
 :meth:`Entity.update_properties <office365.sharepoint.entity.Entity.update_properties>` — one
 change set, deferred until ``execute_query()``. So this module is left with what a *migration*
 decides: the mode, which differences are worth sending, and how a copy reads in a report.
@@ -41,8 +42,8 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 
 from office365.migration.sharepoint.site_address import web_url
 from office365.runtime.client_request_exception import ClientRequestException, refusal
+from office365.runtime.schema import TypeSchema
 from office365.sharepoint.permissions import SiteLevel, site_access
-from office365.sharepoint.webs.settings import WEB_SETTINGS, comparable
 
 if TYPE_CHECKING:
     from office365.sharepoint.webs.web import Web
@@ -117,8 +118,20 @@ class WebSettingsReport:
 
 @site_access(SiteLevel.READ)
 def _read(web: "Web") -> Dict[str, str]:
-    """The settings a web carries, in comparable form, from one GET projecting those members."""
-    return comparable(web.select(list(WEB_SETTINGS)).get().execute_query().settings)
+    """The settings a copy carries, from one plain read of the web.
+
+    Which members those are is the type's answer, not a list here: the columns a plain read of a
+    web asks for (``@odata(default=)``), narrowed to the ones a write may send. That narrowing is
+    why this is not ``get_default()`` — a plain read also asks a web for its ``Url``, and a copy
+    never writes an address. They are strings the service never accepts a ``null`` for, so an
+    unset one reads as ``""``: without that, a web whose description reads back absent would look
+    different on every re-run, and be written again every time.
+    """
+    schema = TypeSchema.of(type(web))
+    names = [name for name in schema.defaults if name in schema.serializable]
+    loaded = web.select(names).get().execute_query()
+    values = {name: loaded.properties.get(name) for name in names}
+    return {name: "" if value is None else str(value) for name, value in values.items()}
 
 
 @site_access(SiteLevel.WRITE)
@@ -163,8 +176,8 @@ def verify_web_settings(source_web: "Web", target_web: "Web") -> List[str]:
     target = _read(target_web)
     url = web_url(target_web)
     notes: List[str] = []
-    for name in WEB_SETTINGS:
-        if source.get(name) == target.get(name):
+    for name, value in source.items():
+        if target.get(name) == value:
             continue
-        notes.append(f"site settings: {url} {name} is {target.get(name)!r}, source has {source.get(name)!r}")
+        notes.append(f"site settings: {url} {name} is {target.get(name)!r}, source has {value!r}")
     return notes

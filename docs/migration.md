@@ -1196,11 +1196,10 @@ cannot reach into `list.py`, which imports it.
 Replaying a list's structure reproduces its columns, content types, views and
 container settings — never the web that hosts them, so without this a migrated
 site would keep the *target* web's identity where people actually read it (site
-header, site card, search results). The web-scope settings that are plain writable
-strings over REST are copied (one projected GET per side, then a single MERGE):
-
-- `Title`
-- `Description`
+header, site card, search results). What is copied is the writable half of that
+plain read — `Title` and `Description` — and the request that reads it is the type's
+own projection (`web.get_default()`, from the ranks on `SP.Web`), so no list of
+names is spelled anywhere: one GET per side, then a single MERGE of what differs.
 
 Only **differing** values are written, so the copy is idempotent and a re-run does
 not bump the target web's metadata; an unset source value clears the target's
