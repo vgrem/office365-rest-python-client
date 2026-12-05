@@ -231,13 +231,18 @@ class Entity(ClientObject):
         the values are deserialized exactly as :meth:`set_property` does, and the
         request stays deferred until ``execute_query()`` runs.
 
+        It is *one* change set, and SharePoint applies an entity update as a unit -- it lands
+        whole or not at all, so there is no per-property outcome to report. A refusal is the
+        change set's, raised by ``execute_query()``; whether a property can be written at all
+        is a predicate on the caller's side, decided from what the model declares.
+
         Args:
             **properties: Property names mapped to their new values. Use
                 :meth:`set_property` instead for names that are not valid
                 Python identifiers.
 
         Returns:
-            self: Supports method chaining
+            self: Supports method chaining, so the write ends with ``.execute_query()``.
         """
         for name, value in properties.items():
             self.set_property(name, value)

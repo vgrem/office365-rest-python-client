@@ -1187,9 +1187,9 @@ setting because what a replay needs to know about it are relations *between* mem
 `MajorVersionLimit` exists only under `EnableVersioning`, and the service refuses it
 rather than ignoring it — and a relation has no member to be declared on. The module's
 docstring is the reason it is a module: which settings a definition consists of is a
-fact about the definition, read by `List.definition`, `List.ensure_settings` and
-`ListDefinition.diff` alike — and the last of those cannot reach into `list.py`, which
-imports it.
+fact about the definition, read by `List.definition`, `ListDefinition.diff` and the
+replay that writes them with `Entity.update_properties` alike — and the last of those
+cannot reach into `list.py`, which imports it.
 
 ### Site settings
 

@@ -8,7 +8,6 @@ from uuid import UUID
 
 from typing_extensions import Self
 
-from office365.runtime.client_request_exception import refusal
 from office365.runtime.client_result import ClientResult
 from office365.runtime.client_value_collection import ClientValueCollection
 from office365.runtime.paths.resource_path import ResourcePath
@@ -80,7 +79,6 @@ from office365.sharepoint.lists.rules.rule import SPListRule
 from office365.sharepoint.lists.settings import (
     LIBRARY_ONLY_SETTINGS,
     SETTING_ORDER,
-    SETTINGS_BY_NAME,
 )
 from office365.sharepoint.lists.version_policy_manager import VersionPolicyManager
 from office365.sharepoint.navigation.configured_metadata_item_col import (
@@ -961,93 +959,6 @@ class List(SecurableObject):
             definition.views.append(ViewDefinition.from_view(view, list(view.view_fields.get().execute_query())))
 
         return definition
-
-    @site_access(SiteLevel.MANAGE)
-    def ensure_settings(self, settings: Mapping[str, object]) -> Dict[str, str]:
-        """Write the container settings this list does not already carry.
-
-        Unlike the other ``ensure_*`` verbs this one reports instead of queueing: the answer —
-        which settings this list refused, and in the service's own words — only exists once the
-        writes have run.
-
-        What the service makes non-obvious, in one place:
-
-        * a setting that already reads back equal is not written at all: merging an equal value
-          is a needless request, and some of them bounce for policy reasons even though the list
-          is already right (a limit on a system library that grants no write);
-        * a setting whose enabling setting is off is skipped rather than sent to bounce, and so
-          is a document-library-only setting on a list that is not one;
-        * the differing settings go out as one entity update, in :data:`SETTING_ORDER` order,
-          since that order is the one the service validates them in. One update is atomic: when
-          it does not land, nothing did, and each setting is then written on its own -- so a
-          policy this list cannot express (required check-out on a library without it, say) is
-          one refusal and not the reason the rest were lost.
-
-        Args:
-            settings: Setting name mapped to value, as a captured definition holds them.
-
-        Returns:
-            The reason the service gave for each refused setting, keyed by name: empty when
-            every setting was written or was already equal.
-        """
-        names = [name for name in SETTING_ORDER if name in settings]
-        names.extend(name for name in settings if name not in SETTING_ORDER)
-        declared = [name for name in names if name in self._schema.properties]
-        # Whether a library-only setting can be carried is the list's base type's answer, so the
-        # read covers it too -- the list this is called on may carry nothing but its address.
-        read = [*declared, "BaseType"] if LIBRARY_ONLY_SETTINGS.intersection(declared) else declared
-        if read:
-            self.ensure_properties(read, refresh=True).execute_query()
-        wanted = {name: settings[name] for name in names if self._setting_is_writable(name, settings)}
-        schema = self._schema
-        differing = {
-            name: value
-            for name, value in wanted.items()
-            if schema.comparable(name, self.properties.get(name)) != schema.comparable(name, value)
-        }
-        if not differing:
-            return {}
-        # One setting is its own update, so there is nothing for a combined write to save.
-        landed = len(differing) > 1 and self._write_settings_together(differing)
-        refused = {} if landed else self._write_settings_one_by_one(differing)
-        for name, value in differing.items():
-            if name not in refused:
-                # The write went through a sibling handle (see ``_write_settings_one_by_one``),
-                # so this object's own copy is told without becoming a pending change again.
-                self.set_property(name, value, False)
-        return refused
-
-    def _setting_is_writable(self, name: str, settings: Mapping[str, object]) -> bool:
-        """Whether this list can carry the setting at all, given the definition's other values."""
-        setting = SETTINGS_BY_NAME.get(name)
-        if setting is None:
-            return True
-        if setting.library_only and not self.is_document_library:
-            return False
-        return setting.requires is None or bool(settings.get(setting.requires))
-
-    def _write_settings_together(self, settings: Dict[str, object]) -> bool:
-        """Carry every setting in one entity update, so they land together or not at all."""
-        handle = List(self.context, self.resource_path)
-        for name, value in settings.items():
-            handle.set_property(name, value)
-        try:
-            handle.update().execute_query()
-        except Exception:  # noqa: BLE001 - an update that did not land applied nothing
-            return False
-        return True
-
-    def _write_settings_one_by_one(self, settings: Dict[str, object]) -> Dict[str, str]:
-        """Write each setting on its own, so a rejection stays its own; return the refusals."""
-        refused: Dict[str, str] = {}
-        for name, value in settings.items():
-            handle = List(self.context, self.resource_path)
-            handle.set_property(name, value)
-            try:
-                handle.update().execute_query()
-            except Exception as exc:  # noqa: BLE001 - any rejection is an answer, not a crash
-                refused[name] = refusal(exc)
-        return refused
 
     @site_access(SiteLevel.MANAGE)
     def ensure_views(self, definitions: Iterable[ViewDefinition], *, on_conflict: str = "skip") -> Dict[str, str]:

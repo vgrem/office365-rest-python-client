@@ -69,7 +69,7 @@ Migrating into https://contoso.sharepoint.com/sites/b…
 
 Warnings (3)
   ×2  content type 'Document': column 'Tags' was not linked: Access is denied
-     list setting 'EnableMinorVersions' was not applied: Access is denied
+     list settings were not applied (EnableMinorVersions): Access is denied
 
 Done in 12m31s — 2,104 copied, 12 skipped, 3 failed across 24 list(s)
   throttling: none (1,204 request(s))

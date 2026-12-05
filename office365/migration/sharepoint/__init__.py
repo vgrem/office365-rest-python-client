@@ -83,7 +83,6 @@ from office365.migration.sharepoint.site_scope import (
 from office365.migration.sharepoint.site_settings import (
     SITE_SETTINGS_PRESERVE,
     SITE_SETTINGS_SKIP,
-    WebSettings,
     WebSettingsReport,
     apply_web_settings,
     parse_site_settings_mode,
@@ -150,7 +149,6 @@ __all__ = [
     "WebBrandingReport",
     "WebScopeProvisionReport",
     "WebScopeStructure",
-    "WebSettings",
     "WebSettingsReport",
     "WorkflowFinding",
     "apply_navigation",

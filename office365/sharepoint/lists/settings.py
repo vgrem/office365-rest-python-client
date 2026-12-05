@@ -1,13 +1,14 @@
 """The container settings a list's definition consists of, in the order a replay writes them.
 
-A list's settings are the members :meth:`List.ensure_settings
-<office365.sharepoint.lists.list.List.ensure_settings>` writes and :meth:`List.definition
-<office365.sharepoint.lists.list.List.definition>` captures. ``SP.List`` declares each of them,
-and each says how it reads back (``@odata(compare=Compare(...))``) -- but *which* of them a
-replay carries, in what order, and when one of them cannot be sent is a fact about the set:
-a limit is written after the flag it exists under, a library-only setting is skipped on a list,
-a setting that names columns waits for them. Those three are relations between members, so
-they are stated once, as one table, and the containers below are projections of it.
+A list's settings are the members :meth:`List.definition
+<office365.sharepoint.lists.list.List.definition>` captures and a replay writes with
+:meth:`Entity.update_properties <office365.sharepoint.entity.Entity.update_properties>`. ``SP.List``
+declares each of them, and each says how it reads back (``@odata(compare=Compare(...))``) -- but
+*which* of them a replay carries, in what order, and when one of them cannot be sent is a fact
+about the set: a limit is written after the flag it exists under, a library-only setting is
+skipped on a list, a setting that names columns waits for them. Those three are relations
+between members, so they are stated once, as one table, and the containers below are
+projections of it.
 """
 
 from __future__ import annotations

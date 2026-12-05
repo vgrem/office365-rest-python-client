@@ -71,7 +71,7 @@ from office365.sharepoint.lists.definition import (
     ContentTypeDefinition,
     ListDefinition,
 )
-from office365.sharepoint.lists.settings import VALIDATION_SETTINGS
+from office365.sharepoint.lists.settings import SETTING_ORDER, SETTINGS_BY_NAME, VALIDATION_SETTINGS
 from office365.sharepoint.permissions import SiteLevel, site_access
 
 if TYPE_CHECKING:
@@ -215,7 +215,7 @@ def provision_list_structure(
 
     # Settings first, because the item copy depends on them: an item's approval status is
     # only stored on a list that has content approval enabled. The validation pair comes
-    # last instead, once the columns its formula may name exist.
+    # last instead, after the execute, once the columns its formula may name exist.
     _apply_list_settings(sp_list, structure, warnings, validation=False)
 
     if structure.content_types_enabled:
@@ -226,11 +226,10 @@ def provision_list_structure(
     warnings.extend(_link_content_types(sp_list, structure, created, content_type_map))
     refused_views = sp_list.ensure_views(structure.views, on_conflict=on_conflict)
 
-    _apply_list_settings(sp_list, structure, warnings, validation=True)
-
     sp_list.execute_query()
-    # A view's columns are only settled once the queued pass above has run -- the read it plans
-    # them from is itself queued -- so the note each view earns is written here.
+    # The validation pair names columns in its formula, so it is written only once the columns
+    # queued above have landed -- and the views' columns are settled only then too.
+    _apply_list_settings(sp_list, structure, warnings, validation=True)
     for title, reason in refused_views.items():
         warning = f"view '{title}' was not recreated exactly: {reason}"
         logger.debug(warning)
@@ -378,16 +377,45 @@ def _apply_formatting(sp_list: SPList, structure: ListDefinition, warnings: List
 
 
 def _apply_list_settings(sp_list: SPList, structure: ListDefinition, warnings: List[str], *, validation: bool) -> None:
-    """Apply the captured container settings the target does not already carry.
+    """Write the captured container settings this list does not already read back.
 
-    Which settings are missing, which a list of this type cannot carry and which have to land in
-    one update are :meth:`~office365.sharepoint.lists.list.List.ensure_settings`'s to answer; what
-    a refusal means for the migration is this function's, so the server's sentence becomes a
-    fidelity note instead of an error.
+    Which pass this is -- the versioning/moderation policy, or the validation pair whose formula
+    names columns -- is the caller's, and so is *when* it runs. What can be written at all, and in
+    what order, is the settings table's (see :mod:`office365.sharepoint.lists.settings`): a
+    library-only member is not a question on a list, and a limit whose flag is off is not one
+    either. Whether writing it would change anything is the member's own comparison, so an equal
+    value is not merged again and a re-run stays a no-op.
+
+    It goes out as one change set, so it lands whole or not at all; a refusal is therefore the
+    set's, and it becomes a fidelity note here rather than an error, like every other constraint
+    SharePoint puts on a replay.
     """
-    wanted = {name: value for name, value in structure.settings.items() if (name in VALIDATION_SETTINGS) is validation}
-    for name, reason in sp_list.ensure_settings(wanted).items():
-        warning = f"list setting '{name}' was not applied: {reason}"
+    wanted = {
+        name: structure.settings[name]
+        for name in SETTING_ORDER
+        if name in structure.settings and (name in VALIDATION_SETTINGS) is validation
+    }
+    if not wanted:
+        return
+    # Whether the library-only members are even a question is the list's base type's answer, so it
+    # is read along with the settings themselves.
+    sp_list.ensure_properties([*wanted, "BaseType"], refresh=True).execute_query()
+    schema = sp_list._schema
+    differing: Dict[str, object] = {}
+    for name, value in wanted.items():
+        row = SETTINGS_BY_NAME[name]
+        if row.library_only and not sp_list.is_document_library:
+            continue
+        if row.requires is not None and not structure.settings.get(row.requires):
+            continue
+        if schema.comparable(name, sp_list.properties.get(name)) != schema.comparable(name, value):
+            differing[name] = value
+    if not differing:
+        return
+    try:
+        sp_list.update_properties(**differing).execute_query()
+    except ClientRequestException as exc:
+        warning = f"list settings were not applied ({', '.join(differing)}): {refusal(exc)}"
         logger.debug(warning)
         warnings.append(warning)
 

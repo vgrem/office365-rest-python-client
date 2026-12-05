@@ -1,35 +1,36 @@
 """Copy the web-scope site settings a client-side migration can carry.
 
-Replaying a list's structure reproduces its columns, content types and views —
-never the web that hosts them, so a migrated site would otherwise keep the
-*target* web's identity. Two of those settings are plain writable strings over
-REST and are what a user actually sees (site header, search results, the site
-card), so they are copied rather than left silently source-specific:
+Replaying a list's structure reproduces its columns, content types and views — never the
+web that hosts them, so a migrated site would otherwise keep the *target* web's identity.
+Two of that web's members are plain writable strings over REST and are what a user actually
+sees (site header, search results, the site card), so they are copied rather than left
+silently source-specific: ``Title`` and ``Description``.
 
-* ``Title``
-* ``Description``
+Which members those are, and what an unset value compares as, is
+:mod:`office365.sharepoint.webs.settings`'s to state. Writing them is the library's own
+:meth:`Entity.update_properties <office365.sharepoint.entity.Entity.update_properties>` — one
+change set, deferred until ``execute_query()``. So this module is left with what a *migration*
+decides: the mode, which differences are worth sending, and how a copy reads in a report.
 
-Only **differing** values are written: a blind MERGE of an already-matching
-setting is not harmless (it bumps the web's metadata and, for some properties,
-re-triggers server-side side effects), and it would make every re-run look like a
-change. The copy is therefore idempotent by construction.
+Only **differing** values are written: a blind MERGE of an already-matching setting is not
+harmless (it bumps the web's metadata and, for some properties, re-triggers server-side side
+effects), and it would make every re-run look like a change. The copy is therefore
+idempotent by construction.
 
-What this module deliberately does *not* carry is named instead of being implied
-away (in the docs, and in the ``site_settings`` fidelity dimension's note):
+What this module deliberately does *not* carry is named instead of being implied away (in the
+docs, and in the ``site_settings`` fidelity dimension's note):
 
-* **branding** — master page, theme, `SiteLogoUrl`, alternate CSS. Those are
-  carried by :mod:`office365.migration.sharepoint.branding` instead, whose rules
-  are different enough (path rebasing, assets that may not exist on the target) to
-  keep it a separate concern.
-* **site-collection and regional settings** — time zone, locale, quotas,
-  sharing capability, hub association. REST exposes no working write path for
-  them (setting a `TimeZone` id does not change the web's zone), so they are not
-  attempted.
+* **branding** — master page, theme, ``SiteLogoUrl``, alternate CSS. Those are carried by
+  :mod:`office365.migration.sharepoint.branding` instead, whose rules are different enough
+  (path rebasing, assets that may not exist on the target) to keep it a separate concern.
+* **site-collection and regional settings** — time zone, locale, quotas, sharing capability,
+  hub association. REST exposes no working write path for them (setting a ``TimeZone`` id
+  does not change the web's zone), so they are not attempted.
 
 The mode vocabulary is the SPMT-flavoured string on
 :attr:`~office365.migration.settings.MigrationSettings.migrate_site_settings`:
-``PRESERVE_ALL_SETTINGS`` (copy the settings above) or ``NONE`` (leave the target
-web alone). An unrecognized value raises rather than silently doing nothing.
+``PRESERVE_ALL_SETTINGS`` (copy the settings above) or ``NONE`` (leave the target web alone).
+An unrecognized value raises rather than silently doing nothing.
 """
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 from office365.migration.sharepoint.site_address import web_url
+from office365.runtime.client_request_exception import ClientRequestException, refusal
 from office365.sharepoint.permissions import SiteLevel, site_access
+from office365.sharepoint.webs.settings import WEB_SETTINGS, comparable
 
 if TYPE_CHECKING:
     from office365.sharepoint.webs.web import Web
@@ -49,7 +52,6 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "SITE_SETTINGS_PRESERVE",
     "SITE_SETTINGS_SKIP",
-    "WebSettings",
     "WebSettingsReport",
     "apply_web_settings",
     "parse_site_settings_mode",
@@ -62,9 +64,6 @@ SITE_SETTINGS_PRESERVE = "PRESERVE_ALL_SETTINGS"
 SITE_SETTINGS_SKIP = "NONE"
 
 _MODES: Dict[str, bool] = {SITE_SETTINGS_PRESERVE: True, SITE_SETTINGS_SKIP: False}
-
-#: The web properties a copy carries. Both are plain strings on ``SP.Web``.
-_CARRIED = ("Title", "Description")
 
 
 def parse_site_settings_mode(mode: Optional[str]) -> bool:
@@ -89,45 +88,17 @@ def parse_site_settings_mode(mode: Optional[str]) -> bool:
     return _MODES[key]
 
 
-@dataclass(frozen=True)
-class WebSettings:
-    """The web-scope settings a copy carries, read from one projected GET."""
-
-    title: Optional[str] = None
-    description: Optional[str] = None
-
-    @classmethod
-    @site_access(SiteLevel.READ)
-    def capture(cls, web: "Web") -> "WebSettings":
-        """Read a web's carried settings (one GET projecting ``Title``/``Description``)."""
-        properties = web.select(list(_CARRIED)).get().execute_query().properties
-        return cls(title=properties.get("Title"), description=properties.get("Description"))
-
-    def values(self) -> List[tuple[str, Optional[str]]]:
-        """The carried settings as ``(REST property name, value)`` pairs."""
-        return [("Title", self.title), ("Description", self.description)]
-
-    def changed(self, target: "WebSettings") -> Dict[str, str]:
-        """The properties whose value differs from ``target`` (never blank differences).
-
-        A web always reports a ``Title``, so an unset value is written as an empty
-        string rather than as ``null`` — the server rejects a null for these.
-        """
-        current = {"Title": target.title, "Description": target.description}
-        changes: Dict[str, str] = {}
-        for name, value in self.values():
-            if (value or "") == (current[name] or ""):
-                continue
-            changes[name] = value if value is not None else ""
-        return changes
-
-
 @dataclass
 class WebSettingsReport:
-    """What a web-settings copy wrote — empty ``applied`` when nothing differed."""
+    """What a web-settings copy wrote — empty ``applied`` when nothing differed.
+
+    One change set lands whole or not at all, so a refusal leaves ``applied`` empty instead of
+    listing the members that happened to survive: none did.
+    """
 
     url: str
     applied: Dict[str, str] = field(default_factory=dict)
+    refusal: str = ""
 
     @property
     def changed(self) -> bool:
@@ -135,19 +106,28 @@ class WebSettingsReport:
         return bool(self.applied)
 
     def summary(self) -> str:
-        """A one-line note for the session's warnings (empty when nothing was written)."""
-        if not self.applied:
-            return ""
-        names = ", ".join(sorted(self.applied))
-        return f"site settings: copied {names} onto {self.url}"
+        """A one-line note for the session's warnings (empty when nothing happened)."""
+        notes = []
+        if self.applied:
+            notes.append(f"site settings: copied {', '.join(sorted(self.applied))} onto {self.url}")
+        if self.refusal:
+            notes.append(f"site settings: {self.url} refused the copy: {self.refusal}")
+        return "; ".join(notes)
+
+
+@site_access(SiteLevel.READ)
+def _read(web: "Web") -> Dict[str, str]:
+    """The settings a web carries, in comparable form, from one GET projecting those members."""
+    return comparable(web.select(list(WEB_SETTINGS)).get().execute_query().settings)
 
 
 @site_access(SiteLevel.WRITE)
 def apply_web_settings(source_web: "Web", target_web: "Web", *, preserve: bool = True) -> WebSettingsReport:
     """Copy the carried web settings from ``source_web`` onto ``target_web``.
 
-    Reads both sides (one projected GET each), writes only the properties that
-    differ (one MERGE on the target web), so a re-run is a no-op.
+    Reads both webs, then lets the target write the members that differ (one update), so a
+    re-run is a no-op. A refusal is reported in the service's own words rather than raised: a
+    web the caller may not retitle is an answer about the copy, not a broken run.
 
     Args:
         source_web: The source web to read the settings from.
@@ -157,13 +137,17 @@ def apply_web_settings(source_web: "Web", target_web: "Web", *, preserve: bool =
     url = web_url(target_web)
     if not preserve:
         return WebSettingsReport(url=url)
-    changes = WebSettings.capture(source_web).changed(WebSettings.capture(target_web))
-    if not changes:
+    source = _read(source_web)
+    current = _read(target_web)
+    differing = {name: value for name, value in source.items() if current.get(name) != value}
+    if not differing:
         return WebSettingsReport(url=url)
-    for name, value in changes.items():
-        target_web.set_property(name, value)
-    target_web.update().execute_query()
-    report = WebSettingsReport(url=url, applied=dict(changes))
+    try:
+        target_web.update_properties(**differing).execute_query()
+    except ClientRequestException as exc:
+        report = WebSettingsReport(url=url, refusal=refusal(exc))
+    else:
+        report = WebSettingsReport(url=url, applied=differing)
     logger.info(report.summary())
     return report
 
@@ -175,13 +159,12 @@ def verify_web_settings(source_web: "Web", target_web: "Web") -> List[str]:
         source_web: The source web that was copied.
         target_web: The target web to check.
     """
-    source = WebSettings.capture(source_web)
-    target = WebSettings.capture(target_web)
+    source = _read(source_web)
+    target = _read(target_web)
     url = web_url(target_web)
     notes: List[str] = []
-    for name, value in source.values():
-        current = dict(target.values())[name]
-        if (value or "") == (current or ""):
+    for name in WEB_SETTINGS:
+        if source.get(name) == target.get(name):
             continue
-        notes.append(f"site settings: {url} {name} is {current!r}, source has {value!r}")
+        notes.append(f"site settings: {url} {name} is {target.get(name)!r}, source has {source.get(name)!r}")
     return notes
