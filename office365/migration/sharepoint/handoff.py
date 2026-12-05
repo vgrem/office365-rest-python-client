@@ -59,10 +59,8 @@ EXTERNAL_LIST_TEMPLATE = ListTemplateType.ExternalList.value
 #: ``XsnLocation``; a client-only form is an ``.xsn`` file.
 _INFOPATH_FORM_MARKERS = ("formserver.aspx", "xsnlocation=", ".xsn")
 
-#: The list properties that advertise a (possibly custom) form.
-_FORM_URL_PROPERTIES = ("DefaultNewFormUrl", "DefaultEditFormUrl", "DefaultDisplayFormUrl")
-
-#: The one projected read the per-list detectors share.
+#: The one projected read the per-list detectors share (the forms it names are what
+#: `List`'s form-URL getters read back).
 _LIST_SELECT = ["Title", "BaseTemplate", "Hidden", "DefaultNewFormUrl", "DefaultEditFormUrl", "DefaultDisplayFormUrl"]
 
 #: Names shown inline in a note before it is truncated.
@@ -142,14 +140,10 @@ def workflow_findings(scope: str, associations: Any) -> List[WorkflowFinding]:
     return findings
 
 
-def _form_urls(properties: Dict[str, Any]) -> List[str]:
+def _form_urls(sp_list: "SPList") -> List[str]:
     """The InfoPath form URLs a list declares (order-preserving, de-duplicated)."""
-    urls: List[str] = []
-    for name in _FORM_URL_PROPERTIES:
-        url = properties.get(name)
-        if is_infopath_form_url(url):
-            urls.append(str(url))
-    return list(dict.fromkeys(urls))
+    declared = (sp_list.default_new_form_url, sp_list.default_edit_form_url, sp_list.default_display_form_url)
+    return list(dict.fromkeys(str(url) for url in declared if is_infopath_form_url(url)))
 
 
 def _site_workflows(web: "Web") -> List[WorkflowFinding]:
@@ -164,17 +158,16 @@ def _list_signals(web: "Web") -> Iterable[Any]:
 
 def _collect_list_signals(web: "Web", handoff: SiteHandoff) -> None:
     for sp_list in _list_signals(web):
-        properties = sp_list.properties
-        if properties.get("Hidden"):
+        if sp_list.hidden:
             continue
-        title = str(properties.get("Title") or "")
+        title = str(sp_list.title or "")
         if not title:
             continue
-        handoff.workflows.extend(workflow_findings(title, properties.get("WorkflowAssociations")))
-        urls = _form_urls(properties)
+        handoff.workflows.extend(workflow_findings(title, sp_list.workflow_associations))
+        urls = _form_urls(sp_list)
         if urls:
             handoff.forms.append(FormFinding(list_title=title, urls=urls))
-        if properties.get("BaseTemplate") == EXTERNAL_LIST_TEMPLATE:
+        if sp_list.base_template == EXTERNAL_LIST_TEMPLATE:
             handoff.external_lists.append(title)
 
 

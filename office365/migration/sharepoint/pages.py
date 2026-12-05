@@ -544,7 +544,7 @@ def _gap_notes(report: "PageCopyReport") -> list[str]:
 def capture_home_page(web: "Web") -> Optional[str]:
     """A web's home page as a web-relative path (``SitePages/Home.aspx``), or ``None`` (read-only)."""
     web = web.select(["WelcomePage"]).get().execute_query()
-    return web.properties.get("WelcomePage") or None
+    return web.welcome_page or None
 
 
 def _page_name(path: Optional[str]) -> str:
@@ -600,9 +600,9 @@ def apply_home_page(
         )
         return None
     folder = target_web.root_folder.select(["ServerRelativeUrl", "WelcomePage"]).get().execute_query()
-    origin = str(folder.properties.get("ServerRelativeUrl") or "")
+    origin = str(folder.server_relative_url or "")
     path = ref[len(origin) :].lstrip("/") if origin and ref.lower().startswith(origin.lower()) else ref.lstrip("/")
-    if folder.properties.get("WelcomePage") == path:
+    if folder.welcome_page == path:
         return None
     folder.set_property("WelcomePage", path)
     folder.update()

@@ -1064,6 +1064,7 @@ class Site(Entity):
         """
         return self.properties.get("UIVersionConfigurationEnabled", None)
 
+    @odata(name="UsageInfo")
     @property
     def usage_info(self) -> UsageInfo:
         """Provides fields used to access information regarding site collection usage."""

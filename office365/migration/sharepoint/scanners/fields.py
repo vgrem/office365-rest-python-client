@@ -14,7 +14,7 @@ class FieldScanner(BaseScanner):
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
         for field in target.entity:
             name = field.internal_name or ""
-            schema = field.properties.get("SchemaXml", "")
+            schema = field.schema_xml or ""
             loc = f"{target.location}/{name}"
 
             # approval workflow fields — a real blocker, even though they are system fields

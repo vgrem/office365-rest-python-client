@@ -388,7 +388,7 @@ def _site_assets_scaffolding(folder) -> tuple[str, ...]:
     if not url.endswith(_SITE_ASSETS_URL_SUFFIX):
         return ()
     web = folder.context.web
-    if not web.properties.get("Title"):
+    if not web.title:
         web.ensure_properties(["Title"]).execute_query()
     title = web.title
     names = ["__siteIcon__.png"]
@@ -2497,7 +2497,7 @@ class SharePointLibrarySource(DataSource):
             if self._sp_list is not None:
                 try:
                     self._sp_list.ensure_properties(["EnableModeration"]).get().execute_query()
-                    self._moderation_on = bool(self._sp_list.properties.get("EnableModeration"))
+                    self._moderation_on = bool(self._sp_list.enable_moderation)
                 except Exception as e:  # noqa: BLE001 — approval state is best-effort
                     self.warnings.append(f"moderation setting read failed: {e}")
         return self._moderation_on

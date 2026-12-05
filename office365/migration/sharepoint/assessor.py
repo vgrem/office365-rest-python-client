@@ -198,41 +198,33 @@ class MigrationAssessor(Entity):
         """Site collection metadata is ready — populate the summary for SITE scans."""
         summary.site_id = site.id
         summary.site_url = site.url
-        usage = site.properties.get("UsageInfo")
-        if usage is not None:
-            summary.storage_bytes = getattr(usage, "Storage", None)
-            summary.hits = getattr(usage, "Hits", None)
-        owner = site.properties.get("Owner")
-        if owner is not None:
-            title = owner.properties.get("Title") or owner.properties.get("LoginName")
-            if title:
-                summary.owner = title
+        usage = site.usage_info
+        summary.storage_bytes = usage.Storage
+        summary.hits = usage.Hits
+        owner = site.owner
+        title = owner.title or owner.login_name
+        if title:
+            summary.owner = title
         if needs_site and self._options.include_site_admins:
             site.root_web.associated_owner_group.users.get().on_error(lambda e: None).after_execute(
                 lambda users: self._set_site_admins(summary, users)
             )
-        root_web = site.properties.get("RootWeb")
-        if root_web is not None:
-            summary.web_template = self._web_template(root_web)
+        summary.web_template = self._web_template(site.root_web)
 
     @staticmethod
     def _web_template(web: "Web") -> str | None:
         """The root web's ``WebTemplate`` plus its configuration id (e.g. ``STS#0``)."""
-        template = web.properties.get("WebTemplate")
+        template = web.web_template
         if not template:
             return None
         if "#" in template:
             return template
-        configuration = web.properties.get("Configuration")
+        configuration = web.configuration
         return f"{template}#{configuration}" if configuration is not None else template
 
     @staticmethod
     def _set_site_admins(summary: SiteScanSummary, users) -> None:
-        logins = [
-            u.properties.get("LoginName") or u.properties.get("Title")
-            for u in users
-            if u.properties.get("LoginName") or u.properties.get("Title")
-        ]
+        logins = [u.login_name or u.title for u in users if u.login_name or u.title]
         if logins:
             summary.admins = "; ".join(logins)
 
