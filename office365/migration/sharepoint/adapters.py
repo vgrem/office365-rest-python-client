@@ -49,6 +49,7 @@ from office365.sharepoint.listitems.moderation_status import SPModerationStatusT
 from office365.sharepoint.lists.definition import ListDefinition
 from office365.sharepoint.permissions import SiteLevel, site_access
 from office365.sharepoint.permissions.securable_object import SecurableObject
+from office365.sharepoint.principal.principal import Principal as SharePointPrincipal
 from office365.sharepoint.principal.type import PrincipalType
 from office365.sharepoint.taxonomy.field import TaxonomyField
 from office365.sharepoint.taxonomy.field_value import TaxonomyFieldValue
@@ -401,14 +402,17 @@ def _site_assets_scaffolding(folder) -> tuple[str, ...]:
 _MAX_GROUP_OWNER_DEPTH = 4
 
 
-def _principal_kind(member: object) -> str | None:
+def _principal_kind(member: SharePointPrincipal) -> str | None:
     """What ``UserGroup.xml`` can express for this role-assignment member: a user by PUID
     (``"user"``) or a site group by title (``"group"``); a distribution or security group
-    and an unprojected ``PrincipalType`` are ``None``."""
-    ptype = getattr(member, "principal_type", None)
-    if ptype == PrincipalType.User:
+    and an unprojected ``PrincipalType`` are ``None``.
+
+    The member is the library's ``Principal`` -- imported as ``SharePointPrincipal``, since
+    ``Principal`` here is the migration layer's resolved-identity dataclass.
+    """
+    if member.principal_type == PrincipalType.User:
         return "user"
-    if ptype == PrincipalType.SharePointGroup:
+    if member.principal_type == PrincipalType.SharePointGroup:
         return "group"
     return None
 
@@ -666,9 +670,9 @@ def _resolve_group_ownership(
         except Exception:  # noqa: BLE001 - best-effort: a title the site does not have ends the chain
             break
         if _principal_kind(owner) == "user":
-            principal = resolve(getattr(owner, "id", None)) if resolve is not None else None
+            principal = resolve(owner.id) if resolve is not None else None
             return principal, groups
-        owner_title = getattr(owner, "title", None)
+        owner_title = owner.title
         if not owner_title:
             break
         groups.append(owner_title)
@@ -717,7 +721,7 @@ def _read_role_assignments(
     result: list[PermissionEntry] = []
     for assignment in assignments:
         member = assignment.member
-        name = next((v for n in type(member)._schema.identities if (v := member.get_property(n))), None)
+        name = member.login_name
         if not name:
             continue
         roles: list[str] = []
@@ -738,7 +742,7 @@ def _read_role_assignments(
         if entry.principal_type == "group":
             entry.display_name = member.title or name
         if resolve is not None and entry.principal_type == "user":
-            principal = resolve(getattr(member, "id", None))
+            principal = resolve(member.id)
             if principal is not None:
                 entry.system_id = principal.system_id
                 entry.display_name = principal.display_name

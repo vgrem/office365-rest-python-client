@@ -188,9 +188,8 @@ def capture_site_groups(web) -> list[SiteGroup]:
         members: list[str] = []
         if not is_default:  # associated-group membership is managed by the M365 group
             for user in group.users.get().execute_query():
-                login = next((v for n in type(user)._schema.identities if (v := user.get_property(n))), None)
-                if login:
-                    members.append(login)
+                if user.login_name:
+                    members.append(user.login_name)
         result.append(
             SiteGroup(
                 title=title,
@@ -204,12 +203,7 @@ def capture_site_groups(web) -> list[SiteGroup]:
 
 
 def _member_logins(group) -> set[str]:
-    logins: set[str] = set()
-    for user in group.users.get().execute_query():
-        login = next((v for n in type(user)._schema.identities if (v := user.get_property(n))), None)
-        if login:
-            logins.add(login)
-    return logins
+    return {user.login_name for user in group.users.get().execute_query() if user.login_name}
 
 
 def _assignment_pairs(web, normalize) -> set[tuple[str, str]]:
