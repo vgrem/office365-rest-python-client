@@ -9,7 +9,7 @@ not differ are stated once:
   item, and an index rebuilt from the sidecars at ``commit()`` so a resumed run's manifest
   is complete.
 
-What is left to a family is its record (:mod:`office365.migration.outlook.records`) and the
+What is left to a family is its record (:mod:`office365.migration.record`) and the
 source/target that speak to its own collection. This module is where the mail ones live,
 because the export tree's shape was written for mail first::
 
@@ -51,7 +51,7 @@ from office365.migration.adapters import DataSource, DataTarget, MigrationProgre
 from office365.migration.base import MigrationItem
 from office365.migration.outlook.fidelity import MAIL_EXPORT_DIMENSIONS
 from office365.migration.outlook.models import MailExportOptions, MessageRecord
-from office365.migration.outlook.records import SidecarRecord, slug
+from office365.migration.record import Record, slug
 from office365.outlook.mail.folders.folder import MailFolder
 from office365.outlook.mail.messages.message import Message
 from office365.permissions import require_permission
@@ -68,7 +68,7 @@ SIDECAR_SUFFIX = ".json"
 _Handle = TypeVar("_Handle")
 
 #: The record type a tree holds, so a family's source answers its own record class.
-_TreeRecord = TypeVar("_TreeRecord", bound=SidecarRecord)
+_TreeRecord = TypeVar("_TreeRecord", bound=Record)
 
 
 class ServiceSource(DataSource, Generic[_Handle]):
@@ -143,19 +143,9 @@ class MailFolderSource(ServiceSource[Message]):
             self._collect(child, f"{path}/{name}", f"{display}/{child_display}", items, progress)
 
     def _item(self, message: Message, path: str, display: str) -> MigrationItem:
-        record = MessageRecord.of(message, path, display, self._options.extra_properties)
-        return MigrationItem(
-            source_path=record.dest_path,
-            dest_path=record.dest_path,
-            # The projection cannot ask for ``size`` (the backend rejects the column), so
-            # the count is filled in by ``read()`` once the bytes are in hand.
-            size_bytes=0,
-            item_type=MessageRecord.item_type,
-            modified=record.modified,
-            created=record.created,
-            source_id=record.source_id,
-            metadata=record.to_json(),
-        )
+        # The projection cannot ask for ``size`` (the backend rejects the column), so the
+        # count is filled in by ``read()`` once the bytes are in hand.
+        return MessageRecord.extract(message, path, display, self._options.extra_properties).to_item()
 
     @require_permission(
         delegated=["Mail.Read"],
@@ -183,7 +173,7 @@ class SidecarTreeTarget(DataTarget):
 
     #: The record type this tree holds: it names the payload's suffix and the sidecar key
     #: that points at it, so a family cannot add one and forget the other.
-    record: ClassVar[Type[SidecarRecord]]
+    record: ClassVar[Type[Record]]
 
     @property
     def content_suffix(self) -> str:
@@ -193,7 +183,7 @@ class SidecarTreeTarget(DataTarget):
     @property
     def payload_key(self) -> str:
         """The sidecar key recording where the payload was written."""
-        return self.record.provenance[2]
+        return self.record.payload_key()
 
     def __init__(self, root: str | Path, write_manifest: bool = True) -> None:
         self._root = Path(root)
@@ -277,7 +267,7 @@ class SidecarTreeSource(DataSource, Generic[_TreeRecord]):
     """Reads an exported tree back: each payload file plus the JSON sidecar beside it.
 
     The mirror of :class:`SidecarTreeTarget`, and the reason the three import sources are
-    one shape: a tree is a tree, and a record (:class:`SidecarRecord`) already answers
+    one shape: a tree is a tree, and a record (:class:`Record`) already answers
     everything an item needs — its identity, its stamps, its payload's extension and what
     a verification compares. A subclass names its :attr:`record` and the notes that say
     why its sidecar cannot be omitted.
@@ -367,6 +357,24 @@ class MailExportTarget(SidecarTreeTarget):
 
     fidelity_dimensions = MAIL_EXPORT_DIMENSIONS
     record = MessageRecord
+
+
+def folder_chain(item: MigrationItem, record: Type[Record]) -> tuple[str, list[str]]:
+    """The source directory of an item and the folder names to create under a target root.
+
+    The export tree's first directory *is* the source folder the export started at, and a
+    target folder plays that role on the way in — so it is dropped rather than recreated as
+    a child of itself. Anything below it is a real subfolder, named from the display path
+    the record carries (which keeps ``All Mail`` from coming back as ``All-Mail``); a
+    display path that does not line up with the directories falls back to the directories,
+    because a move must not silently lose a level.
+    """
+    directory, _, _ = item.dest_path.rpartition("/")
+    segments = [segment for segment in directory.split("/") if segment][1:]
+    names = [name for name in record.display_path_of(item.metadata or {}).split("/") if name]
+    if len(names) == len(segments) + 1:  # the display path still carries the root
+        names = names[1:]
+    return directory, names if len(names) == len(segments) else segments
 
 
 __all__ = [

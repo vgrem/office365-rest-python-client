@@ -52,6 +52,7 @@ from office365.migration.logging import (
 )
 from office365.migration.manifest import Manifest
 from office365.migration.map import ContentTypeMap
+from office365.migration.record import Record
 from office365.migration.report import MigrationReport, build_report, export_reports
 from office365.migration.runner import MigrationRunner
 from office365.migration.session import MigrationSession, SessionTask
@@ -137,6 +138,7 @@ __all__ = [
     "MigrationTask",
     "ProgressReporter",
     "MovedItem",
+    "Record",
     "ScanContainer",
     "ScanDefinition",
     "ScanReport",

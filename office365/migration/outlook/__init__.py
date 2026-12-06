@@ -41,18 +41,19 @@ from office365.migration.outlook.contacts_models import (
 from office365.migration.outlook.eml_import import EmlTreeSource, MailboxTarget
 from office365.migration.outlook.models import (
     MAX_IMPORT_MIME_BYTES,
+    MESSAGE_COLUMNS,
     MailExportOptions,
     MailImportOptions,
     MessageRecord,
     mime_digest,
 )
-from office365.migration.outlook.records import SidecarRecord, dest_path, refuse_legacy_sidecar, slug
 from office365.migration.outlook.registry import OUTLOOK_SCANS, outlook_scan_pairs
 from office365.migration.outlook.scanner import MailboxFolderRecord, MailboxFolderScan, MailFolderData, OutlookOptions
 
 __all__ = [
     "CONTACT_COLUMNS",
     "EVENT_COLUMNS",
+    "MESSAGE_COLUMNS",
     "MANIFEST_NAME",
     "MAX_IMPORT_MIME_BYTES",
     "OUTLOOK_SCANS",
@@ -80,12 +81,8 @@ __all__ = [
     "MailboxTarget",
     "MessageRecord",
     "OutlookOptions",
-    "SidecarRecord",
     "VcfExportTarget",
     "VcfTreeSource",
-    "dest_path",
     "mime_digest",
     "outlook_scan_pairs",
-    "refuse_legacy_sidecar",
-    "slug",
 ]

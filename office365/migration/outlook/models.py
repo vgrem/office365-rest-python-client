@@ -3,8 +3,8 @@
 An exported message is two files: the RFC 822 bytes (``.eml``) and a JSON sidecar
 carrying what MIME does not (Graph ids, categories, read state, conversation). The
 sidecar is the message as the model serializes it, plus provenance; the convention
-itself is :class:`office365.migration.outlook.records.SidecarRecord`, and the naming
-rule every Outlook family shares is :func:`office365.migration.outlook.records.dest_path`.
+itself is :class:`office365.migration.record.Record`, and the naming
+rule every family shares is the record's own ``dest_path``.
 What is left here is what only mail has: its options and :func:`mime_digest` — the one
 comparable form of a message, because the ``.eml`` is the only artefact in this package
 with no model behind it.
@@ -21,10 +21,11 @@ import re
 from dataclasses import dataclass, field
 from typing import cast
 
-from office365.migration.outlook.records import SidecarRecord
+from office365.migration.record import Record
 from office365.outlook.mail.messages.message import Message
 from office365.outlook.quotas import MIME_IMPORT
 from office365.runtime.odata.comparable import digest
+from office365.runtime.schema import TypeSchema
 
 
 @dataclass
@@ -135,7 +136,7 @@ def mime_digest(data: bytes) -> str:
 
 
 #: Keys a sidecar carried before it became the model's own JSON (see
-#: :func:`office365.migration.outlook.records.refuse_legacy_sidecar`).
+#: :func:`office365.migration.record.refuse_legacy_sidecar`).
 LEGACY_KEYS = (
     "graph_id",
     "internet_message_id",
@@ -150,7 +151,19 @@ LEGACY_KEYS = (
 )
 
 
-class MessageRecord(SidecarRecord):
+_MESSAGE = TypeSchema.of(Message)
+
+#: A mailbox export reads every column the model declares, less the ones the payload
+#: already *is*: ``Message.get_content()`` fetches the RFC 822 bytes, so selecting a body
+#: would download every message twice, and ``internetMessageHeaders`` is unbounded.
+_NOT_READ = ("body", "uniqueBody", "internetMessageHeaders")
+
+#: What an export selects: the model's own projection, so no Graph field is spelled here —
+#: a column the model gains is read, replayed and verified without this line changing.
+MESSAGE_COLUMNS = tuple(name for name in _MESSAGE.columns if name not in _NOT_READ)
+
+
+class MessageRecord(Record):
     """One message as the export records it: the model's own JSON, plus provenance.
 
     A mailbox export writes the RFC 822 bytes as the payload and this record beside them,
@@ -179,30 +192,8 @@ class MessageRecord(SidecarRecord):
     file_stamp_from = ("received_date_time", "sent_date_time")
     modified_from = ("last_modified_date_time", "received_date_time", "sent_date_time")
     created_from = ("received_date_time", "sent_date_time")
-    #: The one family that reads *less* than its type declares: the body is the payload.
-    #: ``Message.get_content()`` fetches the RFC 822 bytes per message, so selecting
-    #: ``body``/``uniqueBody`` here would download every message twice, and
-    #: ``internetMessageHeaders`` is unbounded. Everything else a message declares is
-    #: read, because the sidecar is what an import replays -- ``bccRecipients``,
-    #: ``sender`` and ``replyTo`` are exactly the fields an operator notices are gone.
-    columns = (
-        "id",
-        "internetMessageId",
-        "subject",
-        "receivedDateTime",
-        "sentDateTime",
-        "lastModifiedDateTime",
-        "isRead",
-        "isDraft",
-        "importance",
-        "categories",
-        "hasAttachments",
-        "conversationId",
-        "parentFolderId",
-        "from",
-        "toRecipients",
-        "ccRecipients",
-    )
+    #: The one family that reads less than its type declares — see :data:`MESSAGE_COLUMNS`.
+    columns = MESSAGE_COLUMNS
     options_class = MailImportOptions
 
     def checksum(self, payload: bytes, options: object = None) -> str:
@@ -215,6 +206,7 @@ __all__ = [
     "MAX_IMPORT_MIME_BYTES",
     "MailExportOptions",
     "MailImportOptions",
+    "MESSAGE_COLUMNS",
     "MessageRecord",
     "mime_digest",
 ]

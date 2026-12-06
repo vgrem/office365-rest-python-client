@@ -56,15 +56,20 @@ from typing import Any
 
 from office365.migration.adapters import DataTarget, MigrationProgress, checksum
 from office365.migration.base import MigrationItem
-from office365.migration.outlook.adapters import ServiceSource, SidecarTreeSource, SidecarTreeTarget
+from office365.migration.options import withheld
+from office365.migration.outlook.adapters import (
+    ServiceSource,
+    SidecarTreeSource,
+    SidecarTreeTarget,
+    folder_chain,
+)
 from office365.migration.outlook.contacts_models import (
     ContactExportOptions,
     ContactImportOptions,
     ContactRecord,
 )
 from office365.migration.outlook.fidelity import CONTACTS_EXPORT_DIMENSIONS, CONTACTS_IMPORT_DIMENSIONS
-from office365.migration.outlook.records import slug
-from office365.migration.outlook.restore import withheld
+from office365.migration.record import slug
 from office365.outlook.contacts.contact import Contact
 from office365.outlook.contacts.folders.folder import ContactFolder
 from office365.permissions import require_permission
@@ -125,18 +130,10 @@ class ContactSource(ServiceSource[Contact]):
             self._collect(child, f"{path}/{name}", f"{display}/{child_display}", items, progress)
 
     def _item(self, contact: Contact, path: str, display: str) -> MigrationItem:
-        record = ContactRecord.of(contact, path, extra_properties=self._options.extra_properties, display_path=display)
-        return MigrationItem(
-            source_path=record.dest_path,
-            dest_path=record.dest_path,
-            # A contact has no byte size until its ``.vcf`` is rendered; ``read()`` fills it.
-            size_bytes=0,
-            item_type=ContactRecord.item_type,
-            modified=record.modified,
-            created=record.created,
-            source_id=record.source_id,
-            metadata=record.to_json(),
-        )
+        # A contact has no byte size until its ``.vcf`` is rendered; ``read()`` fills it.
+        return ContactRecord.extract(
+            contact, path, display_path=display, extra_properties=self._options.extra_properties
+        ).to_item()
 
     def read(self, item: MigrationItem) -> bytes:
         """The contact's vCard document, rendered from the record in ``metadata``."""
@@ -205,26 +202,8 @@ class ContactTarget(DataTarget):
 
     # -- folders ---------------------------------------------------------------
 
-    def _names(self, item: MigrationItem) -> tuple[str, list[str]]:
-        """The source directory and the child folder names to create under the root.
-
-        The export tree's first directory *is* the source folder the export started
-        at, and the target folder plays that role on the way in — so it is dropped
-        rather than recreated as a child of itself. Anything below it is a real
-        subfolder, named from the exported ``folder_display_path``.
-        """
-        directory, _, _ = item.dest_path.rpartition("/")
-        segments = [segment for segment in directory.split("/") if segment][1:]
-        display = str((item.metadata or {}).get("folder_display_path") or "")
-        names = [name for name in display.split("/") if name]
-        if len(names) == len(segments) + 1:  # the display path still carries the root
-            names = names[1:]
-        if len(names) != len(segments):
-            names = segments
-        return directory, names
-
     def _folder(self, item: MigrationItem) -> tuple[str, ContactFolder]:
-        directory, names = self._names(item)
+        directory, names = folder_chain(item, ContactRecord)
         folder = self._folders.get(directory)
         if folder is None:
             folder = self._root
@@ -303,7 +282,7 @@ class ContactTarget(DataTarget):
         # created one *appends* to its collection-valued properties (``emailAddresses``,
         # the phone lists, ``categories``), so the digest would see every list twice.
         read = folder.contacts[contact.id].select(list(ContactRecord.columns)).get().execute_query()
-        return ContactRecord.of(read).digest(self._options)
+        return ContactRecord.extract(read).digest(self._options)
 
     def commit(self, options: Any = None) -> None:  # noqa: ARG002 — runner hook signature
         """Report once what the run deliberately did not restore."""
@@ -322,7 +301,7 @@ class ContactTarget(DataTarget):
         if cached is None:
             index: dict[tuple[str, str], list[Contact]] = {}
             for contact in folder.contacts.select(_EXISTING_COLUMNS).get_all().execute_query():
-                index.setdefault(ContactRecord.of(contact).dedup_key, []).append(contact)
+                index.setdefault(ContactRecord.extract(contact).dedup_key, []).append(contact)
             self._indexed[directory] = index
             cached = index
         return cached

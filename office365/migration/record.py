@@ -1,36 +1,35 @@
-"""One exported item: the model, its provenance, and the artefacts built from it.
+"""One item of a migration document: the model, its provenance, and the artefacts built from it.
 
-An export writes two files per item — a portable payload (``.eml``, ``.ics``, ``.vcf``) and a
-JSON sidecar — plus one ``manifest.jsonl`` for the run. The payload is what another client
-opens. The sidecar is what an import replays, and it **is the model as the library
-serializes it** (``entity.to_json()``) plus the three things no model can know: the folder
-or calendar it came from, the file it is written to, and the display path a reader should
-see. Nothing here lists a field, so a column a model gains is exported, replayed and
-verified without a function being edited.
+A record is the unit both halves of a migration share: an export builds one per item from
+what it read, an import reads one back to replay it, and a verification compares two of them.
+It is *detached* — it holds a model hydrated on a credential-less context and never hands it
+out — so a document is written, moved and read with no service anywhere in sight.
 
 One class per family, whose class attributes *are* the declaration::
 
-    class MessageRecord(SidecarRecord):
+    class MessageRecord(Record):
         model = Message
         content_suffix = ".eml"
         provenance = ("folder_path", "folder_display_path", "eml_path")
         identity = ("internet_message_id", "id")
 
-A record answers the same questions built from a loaded model (:meth:`SidecarRecord.of`) or
-read back from a sidecar (:meth:`SidecarRecord.from_json`): which identity the tree keys it
-by, what the file is called, what an import posts, and what a verification compares. That is
-what lets a family whose items are *fetched* (mail) and families whose items are *built*
-(calendar, contacts) share one tree, one guard and one digest.
+The family's own vocabulary is three keys and the payload's suffix; everything else here is
+derived from what the model declares, so a column a model gains is exported, replayed and
+verified without a function being edited. ``provenance`` is the three keys no model can
+answer: the folder or calendar it came from, the display path a reader should see, and the
+file it is written to.
 
-The model inside is hydrated on the library's own credential-less context, and it is never
-handed out: a record is a document, so the only thing it can do with a service is render
-one.
+A record answers the same questions built from a loaded model (:meth:`Record.extract`) or
+read back from a sidecar (:meth:`Record.from_json`): which identity the tree keys it by, what
+the file is called, what an import posts, and what a verification compares. That is what lets
+a family whose items are *fetched* (mail) and families whose items are *built* (calendar,
+contacts) share one tree, one guard and one digest.
 
-What a record reads *out* of the sidecar is ``Any`` on purpose: the sidecar is JSON, so a
-stamp is a string, a property is whatever the model serialized, and the family that asks
-(``modified``, an attendee list) is the one that knows which. What a record is *handed* --
-the options one family's import honours -- is only ever passed to :func:`withheld`, so it
-says ``object``.
+What a record reads *out* of a sidecar is ``Any`` on purpose: the sidecar is JSON, so a stamp
+is a string, a property is whatever the model serialized, and the family that asks
+(``modified``, an attendee list) is the one that knows which. What a record is *handed* — the
+options one family's import honours — is only ever passed to :func:`withheld`, so it says
+``object``.
 """
 
 from __future__ import annotations
@@ -39,25 +38,25 @@ import hashlib
 import re
 import unicodedata
 from datetime import datetime
-from typing import Any, Callable, ClassVar, Dict, Iterable, Mapping, Sequence, Tuple, Type, TypeVar, cast
+from typing import Any, ClassVar, Dict, Iterable, Mapping, Sequence, Tuple, Type, TypeVar
 
+from office365.migration.base import MigrationItem
 from office365.migration.offline import offline_context
-from office365.migration.outlook.restore import withheld
-from office365.outlook.calendar.dateTimeTimeZone import DateTimeTimeZone
+from office365.migration.options import withheld
 from office365.runtime.client_object import ClientObject
 from office365.runtime.converters.value import serialize_value
 from office365.runtime.odata.comparable import COMPARABLE, digest
 from office365.runtime.schema import TypeSchema
 
 #: A record of a specific family, so ``EventRecord.from_json(...)`` answers an ``EventRecord``.
-_Record = TypeVar("_Record", bound="SidecarRecord")
+_Record = TypeVar("_Record", bound="Record")
 
 #: How many provenance keys a sidecar carries.
 _PROVENANCE_KEYS = 3
 
 #: Filename stem cap. Well under every platform's 255-byte name limit, and long
 #: enough to keep a subject recognizable next to its date and id digest.
-MAX_SLUG_LENGTH = 60
+_MAX_SLUG_LENGTH = 60
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _RUNS = re.compile(r"-{2,}")
@@ -67,7 +66,7 @@ def slug(text: str | None) -> str:
     """A filesystem-safe, ASCII, length-capped rendering of a subject or a name.
 
     Used for a message subject, an event subject, a contact's display name and a
-    folder name alike — hence :data:`MAX_SLUG_LENGTH` is a filesystem fact, not a
+    folder name alike — hence ``_MAX_SLUG_LENGTH`` is a filesystem fact, not a
     service limit. Accented characters are folded to their ASCII base (``über`` ->
     ``uber``) rather than dropped, so two subjects differing only by accents do not
     collide; separators and punctuation collapse into single dashes.
@@ -77,24 +76,7 @@ def slug(text: str | None) -> str:
     folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
     stem = _UNSAFE.sub("-", folded).strip("-._")
     stem = _RUNS.sub("-", stem)
-    return stem[:MAX_SLUG_LENGTH].strip("-._")
-
-
-def dest_path(identity: str, folder_path: str, extension: str, stamp: str = "", label: str | None = None) -> str:
-    """The one file-naming rule every Outlook export uses.
-
-    ``<folder>/<stamp>_<label slug>_<identity digest><extension>``, absent parts left
-    out. Deterministic, so a re-run finds the file it wrote; human-readable, so a
-    calendar sorted by name reads chronologically; and the digest of the *identity*
-    (not the label) keeps same-titled items on the same day apart — newsletters,
-    ``RE:`` threads, ``(no subject)``, two meetings called ``Sync``.
-
-    ``stamp`` is a date string (``""`` when the family has no date to sort by) and
-    ``label`` is anything a human would recognise — a subject or a display name.
-    """
-    key = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:8]
-    stem = "_".join(part for part in (stamp, slug(label), key) if part)
-    return f"{folder_path}/{stem}{extension}" if folder_path else f"{stem}{extension}"
+    return stem[:_MAX_SLUG_LENGTH].strip("-._")
 
 
 def refuse_legacy_sidecar(envelope: Mapping[str, Any], keys: Iterable[str], family: str) -> None:
@@ -112,8 +94,8 @@ def refuse_legacy_sidecar(envelope: Mapping[str, Any], keys: Iterable[str], fami
         )
 
 
-class SidecarRecord:
-    """One item of an export: the model it came from, plus the keys no model answers.
+class Record:
+    """One item of a migration document: the model it came from, plus the keys no model answers.
 
     Subclassed once per family. The subclass sets class attributes and, where a family
     has an artefact of its own (a create body, a document, a dedupe key), the methods
@@ -166,7 +148,7 @@ class SidecarRecord:
     # -- construction ----------------------------------------------------------------
 
     @classmethod
-    def of(
+    def extract(
         cls: Type[_Record],
         entity: ClientObject,
         folder_path: str = "",
@@ -204,9 +186,42 @@ class SidecarRecord:
 
     # -- what the tree asks ----------------------------------------------------------
 
+    @classmethod
+    def payload_key(cls) -> str:
+        """The sidecar key recording where the payload file was written."""
+        return cls.provenance[2]
+
+    @classmethod
+    def display_path_of(cls, envelope: Mapping[str, Any]) -> str:
+        """The display path a sidecar records, read without building the record.
+
+        A target that has only the envelope in hand (an import deciding which folder chain
+        to create) still asks the family where its display path lives.
+        """
+        return str(envelope.get(cls.provenance[1]) or "")
+
     def to_json(self) -> Dict[str, Any]:
         """The sidecar as it is written to disk."""
         return dict(self.envelope)
+
+    def to_item(self, size_bytes: int = 0) -> MigrationItem:
+        """The pipeline item for this record: the same facts, under the runner's names.
+
+        Built here and not at each call site, so a family's export states one thing — the
+        record it made — and the runner's vocabulary (a path, a stamp, an envelope) is
+        derived from it. ``size_bytes`` is the payload's length when it is already known;
+        an export whose payload is rendered on read leaves it at ``0`` to fill in there.
+        """
+        return MigrationItem(
+            source_path=self.dest_path,
+            dest_path=self.dest_path,
+            size_bytes=size_bytes,
+            item_type=self.item_type,
+            modified=self.modified,
+            created=self.created,
+            source_id=self.source_id,
+            metadata=self.to_json(),
+        )
 
     @property
     def folder_path(self) -> str:
@@ -214,19 +229,19 @@ class SidecarRecord:
         return str(self.envelope.get(self.provenance[0]) or "")
 
     @property
+    def display_path(self) -> str:
+        """The display path a reader should see, as the source spelled it."""
+        return self.display_path_of(self.envelope)
+
+    @property
     def source_id(self) -> str:
         """The identity the tree keys the item by: the first :attr:`identity` the sidecar states."""
         return str(self._written(self.identity) or "")
 
     @property
-    def id(self) -> str:
-        """The Graph id the record is keyed by, or ``""`` when it has none."""
-        return str(self._written(("id",)) or "")
-
-    @property
     def dest_path(self) -> str:
-        """Where the payload file is written: :func:`dest_path` over this record's own parts."""
-        return dest_path(self.source_id, self.folder_path, self.content_suffix, self.file_stamp(), self.label_of())
+        """Where the payload file is written: the naming rule over this record's own parts."""
+        return _payload_path(self.source_id, self.folder_path, self.content_suffix, self.file_stamp(), self.label_of())
 
     @property
     def modified(self) -> Any:
@@ -240,7 +255,7 @@ class SidecarRecord:
 
     def file_stamp(self) -> str:
         """The date part of the file name; ``""`` when the family has no date to sort by."""
-        return _date_of(self._first(self._entity, self.file_stamp_from))
+        return _date_of(_first_attr(self._entity, self.file_stamp_from))
 
     def label_of(self) -> str | None:
         """The part of the file name a human reads: a subject, or a display name."""
@@ -255,8 +270,9 @@ class SidecarRecord:
         leaves the comparable form, which is why the source and the target of one job must
         share the options object.
         """
-        options = self.options_class() if options is None else options
-        return self._entity.to_json(COMPARABLE.scoped(self.model, only=self.verified or None, without=withheld(options)))
+        return self._entity.to_json(
+            COMPARABLE.scoped(self.model, only=self.verified or None, without=withheld(self._options(options)))
+        )
 
     def digest(self, options: object = None) -> str:
         """A digest of the fields an import restores, for verifying that it did.
@@ -277,36 +293,58 @@ class SidecarRecord:
 
     # -- helpers ---------------------------------------------------------------------
 
+    def _options(self, options: object = None) -> object:
+        """The options given, or this family's defaults."""
+        return self.options_class() if options is None else options
+
     def _written(self, attrs: Iterable[str]) -> Any:
         """The first of ``attrs`` the sidecar states, spelled as the exporter wrote it.
 
         Read off the envelope rather than the model so a stamp keeps the offset the
         service sent (``…Z``) instead of being re-rendered here.
         """
-        return self._first(self.envelope, attrs, key=TypeSchema.of(self.model).name_of)
-
-    @staticmethod
-    def _first(source: object, attrs: Iterable[str], key: "Callable[[str], str] | None" = None) -> Any:
-        """The first of ``attrs`` whose value ``source`` states — an attribute, or a key.
-
-        ``source`` is either a model entity (read by attribute) or the sidecar envelope (read
-        by key, through ``key``), and which one it is cannot be told from the annotation: the
-        ``key`` argument is what says so, so the cast says it to the checker.
-        """
+        names = TypeSchema.of(self.model).name_of
         for attr in attrs:
-            if key is None:
-                value = getattr(source, attr, None)
-            else:
-                value = cast("Mapping[str, Any]", source).get(key(attr))
+            value = self.envelope.get(names(attr))
             if value:
                 return value
         return None
 
 
+def _payload_path(identity: str, folder_path: str, extension: str, stamp: str = "", label: str | None = None) -> str:
+    """The one file-naming rule every export uses.
+
+    ``<folder>/<stamp>_<label slug>_<identity digest><extension>``, absent parts left
+    out. Deterministic, so a re-run finds the file it wrote; human-readable, so a
+    calendar sorted by name reads chronologically; and the digest of the *identity*
+    (not the label) keeps same-titled items on the same day apart — newsletters,
+    ``RE:`` threads, ``(no subject)``, two meetings called ``Sync``.
+
+    ``stamp`` is a date string (``""`` when the family has no date to sort by) and
+    ``label`` is anything a human would recognise — a subject or a display name.
+    """
+    key = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:8]
+    stem = "_".join(part for part in (stamp, slug(label), key) if part)
+    return f"{folder_path}/{stem}{extension}" if folder_path else f"{stem}{extension}"
+
+
+def _first_attr(source: object, attrs: Iterable[str]) -> Any:
+    """The first of ``attrs`` the object states."""
+    for attr in attrs:
+        value = getattr(source, attr, None)
+        if value:
+            return value
+    return None
+
+
 def _date_of(value: Any) -> str:
-    """A wall clock or an instant as the ``YYYY-MM-DD`` a file name sorts by."""
-    moment = value.as_datetime() if isinstance(value, DateTimeTimeZone) else value
+    """A wall clock or an instant as the ``YYYY-MM-DD`` a file name sorts by.
+
+    A value that can name an instant answers for itself (Graph's ``DateTimeTimeZone`` has
+    ``as_datetime``); anything else is taken to be the moment already.
+    """
+    moment = value.as_datetime() if callable(getattr(value, "as_datetime", None)) else value
     return moment.strftime("%Y-%m-%d") if isinstance(moment, datetime) and moment != datetime.min else ""
 
 
-__all__ = ["MAX_SLUG_LENGTH", "SidecarRecord", "dest_path", "refuse_legacy_sidecar", "slug"]
+__all__ = ["Record", "refuse_legacy_sidecar", "slug"]

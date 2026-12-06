@@ -68,7 +68,7 @@ from office365.migration.base import MigrationItem
 from office365.migration.outlook.adapters import ServiceSource, SidecarTreeSource, SidecarTreeTarget
 from office365.migration.outlook.calendar_models import CalendarExportOptions, CalendarImportOptions, EventRecord
 from office365.migration.outlook.fidelity import CALENDAR_EXPORT_DIMENSIONS, CALENDAR_IMPORT_DIMENSIONS
-from office365.migration.outlook.records import slug
+from office365.migration.record import slug
 from office365.outlook.calendar.calendar import Calendar
 from office365.outlook.calendar.events.event import Event
 from office365.outlook.mail.messages.eventtype import EventType
@@ -140,18 +140,8 @@ class CalendarSource(ServiceSource[Event]):
         return self._options.include_recurring_instances
 
     def _item(self, event: Event, path: str, display: str) -> MigrationItem:
-        record = EventRecord.of(event, path, display, self._options.extra_properties)
-        return MigrationItem(
-            source_path=record.dest_path,
-            dest_path=record.dest_path,
-            # An event has no byte size until its ``.ics`` is rendered; ``read()`` fills it.
-            size_bytes=0,
-            item_type=EventRecord.item_type,
-            modified=record.modified,
-            created=record.created,
-            source_id=record.source_id,
-            metadata=record.to_json(),
-        )
+        # An event has no byte size until its ``.ics`` is rendered; ``read()`` fills it.
+        return EventRecord.extract(event, path, display, self._options.extra_properties).to_item()
 
     def read(self, item: MigrationItem) -> bytes:
         """The event's ``.ics`` document, rendered from the record in ``metadata``."""
@@ -299,7 +289,7 @@ class CalendarTarget(DataTarget):
         if zone:
             read.before_execute(_prefer_zone(zone))
         self._calendar.context.execute_query()
-        return EventRecord.of(read).digest(self._options)
+        return EventRecord.extract(read).digest(self._options)
 
     def commit(self, options: Any = None) -> None:  # noqa: ARG002 — runner hook signature
         """Report once what the run deliberately did not restore."""
@@ -317,7 +307,7 @@ class CalendarTarget(DataTarget):
         if self._index is None:
             index: dict[tuple[str, str | None, str | None], list[Event]] = {}
             for event in self._calendar.events.select(_EXISTING_COLUMNS).get_all().execute_query():
-                index.setdefault(EventRecord.of(event).dedup_key, []).append(event)
+                index.setdefault(EventRecord.extract(event).dedup_key, []).append(event)
             self._index = index
         return self._index
 

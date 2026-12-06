@@ -13,8 +13,8 @@ and that calendar's display path). So nothing here lists a field: a column the m
 declares is exported, replayed and verified with no function edited, and the keys are
 Graph's own spellings (``isAllDay``, ``showAs``, ``iCalUId``) because that is what the
 model answers and what an import posts back. The convention itself is
-:class:`office365.migration.outlook.records.SidecarRecord`, shared with the mailbox and
-contacts families.
+:class:`office365.migration.record.Record`, shared with the mailbox and contacts
+families.
 
 Spelling lives in two tables, not here: which iCalendar token a Graph value becomes is
 :mod:`office365.migration.outlook.calendar_profile`, and the document itself is written
@@ -33,9 +33,9 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple, cast
 
+from office365.migration.options import restores, withheld
 from office365.migration.outlook.calendar_codec import MAX_LINE_OCTETS, encode
-from office365.migration.outlook.records import SidecarRecord
-from office365.migration.outlook.restore import restores, withheld
+from office365.migration.record import Record
 from office365.outlook.calendar.events.event import Event
 from office365.runtime.odata.comparable import COMPARABLE
 from office365.runtime.odata.v4.json_format import V4JsonFormat
@@ -121,7 +121,7 @@ _VERIFIED = (
 assert all(_EVENT.name_of(attr) for attr in _VERIFIED)  # a misspelt name fails here, not at the first digest
 
 
-class EventRecord(SidecarRecord):
+class EventRecord(Record):
     """One event as the export records it: Graph's payload, where it came from, its artefacts.
 
     ``ics`` is the portable document, ``payload`` the create body an import posts, and
@@ -170,7 +170,7 @@ class EventRecord(SidecarRecord):
             # The model's own vocabulary, and only what it can actually say: an undeclared
             # key is provenance an export records for its ledger, and a null/empty value is
             # the absence of a statement, not a request to clear a field.
-            if name in Event._schema.properties and value not in (None, {}, [])
+            if name in _EVENT.properties and value not in (None, {}, [])
         }
         start, end = body.get("start") or {}, body.get("end") or {}
         if not start.get("dateTime") or not end.get("dateTime"):

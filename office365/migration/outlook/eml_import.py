@@ -36,7 +36,7 @@ from typing import Any, Iterable
 
 from office365.migration.adapters import DataTarget
 from office365.migration.base import MigrationItem
-from office365.migration.outlook.adapters import SIDECAR_SUFFIX, SidecarTreeSource
+from office365.migration.outlook.adapters import SIDECAR_SUFFIX, SidecarTreeSource, folder_chain
 from office365.migration.outlook.fidelity import MAIL_IMPORT_DIMENSIONS
 from office365.migration.outlook.models import MAX_IMPORT_MIME_BYTES, MailImportOptions, MessageRecord, mime_digest
 from office365.outlook.mail.folders.folder import MailFolder
@@ -68,8 +68,9 @@ class MailboxTarget(DataTarget):
     """Writes RFC 822 messages into a mailbox folder, creating the folder chain.
 
     The target folder is the import root: a source directory path becomes a chain of
-    child folders under it, using the exported ``folder_display_path`` names so a
-    folder called ``All Mail`` does not come back as ``All-Mail``.
+    child folders under it, named by :func:`~office365.migration.outlook.adapters.folder_chain`
+    from the record's own display path — so a folder called ``All Mail`` does not come back
+    as ``All-Mail``.
     """
 
     fidelity_dimensions = MAIL_IMPORT_DIMENSIONS
@@ -91,29 +92,10 @@ class MailboxTarget(DataTarget):
 
     # -- folders ---------------------------------------------------------------
 
-    def _names(self, item: MigrationItem) -> tuple[str, list[str]]:
-        """The source directory and the folder names to create for it.
-
-        The export tree's first directory *is* the source mailbox folder the export
-        started at, and the target folder plays that role on the way in — so it is
-        dropped rather than recreated as a child of itself. Everything below it is a
-        real subfolder, named from the exported ``folder_display_path`` (which keeps
-        ``All Mail`` from coming back as ``All-Mail``).
-        """
-        directory, _, _ = item.dest_path.rpartition("/")
-        segments = [segment for segment in directory.split("/") if segment][1:]
-        display = str((item.metadata or {}).get("folder_display_path") or "")
-        names = [name for name in display.split("/") if name]
-        if len(names) == len(segments) + 1:  # the display path still carries the root
-            names = names[1:]
-        if len(names) != len(segments):
-            names = segments
+    def _folder(self, item: MigrationItem) -> tuple[str, MailFolder]:
+        directory, names = folder_chain(item, MessageRecord)
         if self._options.root_name:
             names = [self._options.root_name, *names]
-        return directory, names
-
-    def _folder(self, item: MigrationItem) -> tuple[str, MailFolder]:
-        directory, names = self._names(item)
         folder = self._folders.get(directory)
         if folder is None:
             folder = self._root

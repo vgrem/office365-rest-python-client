@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import field, fields
 from typing import Any, Tuple
 
+#: The option field's metadata key: the model attributes it governs.
 _GOVERNS = "migration.restores"
 
 
@@ -27,3 +28,6 @@ def withheld(options: Any) -> Tuple[str, ...]:
         if not getattr(options, declared.name)
         for attr in declared.metadata.get(_GOVERNS, ())
     )
+
+
+__all__ = ["restores", "withheld"]

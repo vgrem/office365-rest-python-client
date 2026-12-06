@@ -10,12 +10,12 @@ serialiser. This module therefore owns no field list. It owns three things:
   date, an address-only email reads back named after itself);
 * **the artefacts** — a POST body, a digest, a vCard.
 
-A record is built *from* a model (``ContactRecord.of(contact, folder)``) or read back
+A record is built *from* a model (``ContactRecord.extract(contact, folder)``) or read back
 from a sidecar (``ContactRecord.from_json(payload)``); either way the payload is the
 contract, so a record can be re-read from disk with no client — which is what lets an
 import verify a sidecar against a contact the service returned, on two machines, with
 the same code. The convention itself is
-:class:`office365.migration.outlook.records.SidecarRecord`, shared with the other families.
+:class:`office365.migration.record.Record`, shared with the other families.
 
 Three Exchange behaviours are measured, not assumed:
 
@@ -44,8 +44,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
 from office365.formats.text import escape_text, fold_line
-from office365.migration.outlook.records import SidecarRecord
-from office365.migration.outlook.restore import restores, withheld
+from office365.migration.options import restores, withheld
+from office365.migration.record import Record
 from office365.outlook.contacts.contact import Contact
 from office365.runtime.odata.comparable import FORMATS
 from office365.runtime.schema import TypeSchema
@@ -65,7 +65,7 @@ CONTACT_COLUMNS = _CONTACT.columns
 #: replay set is a projection of the same declarations the export selects — a column the
 #: model gains is exported, replayed and verified without a function here changing, and the
 #: export's own bookkeeping is excluded for the same reason: not being declared.
-_RESTORED = Contact._schema.serializable
+_RESTORED = _CONTACT.serializable
 
 #: The five components of a Graph ``physicalAddress`` in the order a vCard ``ADR`` line
 #: renders them — ``pobox;extended;street;locality;region;code;country`` has two empty
@@ -111,13 +111,13 @@ def _address_of(entry: Any) -> str:
     return str((entry or {}).get("address") or "").strip().lower()
 
 
-class ContactRecord(SidecarRecord):
+class ContactRecord(Record):
     """One contact as the export records it: Graph's payload, where it came from, its artefacts.
 
     ``payload`` is the create body an import posts, ``digest`` what a verification compares
     on either side, and ``vcard`` the portable document. Built from a loaded contact with
-    :meth:`~office365.migration.outlook.records.SidecarRecord.of`, or from a sidecar on disk
-    with :meth:`~office365.migration.outlook.records.SidecarRecord.from_json`.
+    :meth:`~office365.migration.record.Record.extract`, or from a sidecar on disk
+    with :meth:`~office365.migration.record.Record.from_json`.
     """
 
     model = Contact
