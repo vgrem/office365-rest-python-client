@@ -54,11 +54,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from office365.migration.adapters import DataTarget, MigrationProgress, checksum
+from office365.migration.adapters import DataTarget, checksum
 from office365.migration.base import MigrationItem
 from office365.migration.options import withheld
 from office365.migration.outlook.adapters import (
-    ServiceSource,
+    FolderTreeSource,
     SidecarTreeSource,
     SidecarTreeTarget,
     folder_chain,
@@ -69,11 +69,9 @@ from office365.migration.outlook.contacts_models import (
     ContactRecord,
 )
 from office365.migration.outlook.fidelity import CONTACTS_EXPORT_DIMENSIONS, CONTACTS_IMPORT_DIMENSIONS
-from office365.migration.record import slug
 from office365.outlook.contacts.contact import Contact
 from office365.outlook.contacts.folders.folder import ContactFolder
 from office365.permissions import require_permission
-from office365.runtime.operations import emit_progress
 from office365.runtime.queries.create_entity import CreateEntityQuery
 from office365.runtime.schema import TypeSchema
 
@@ -87,7 +85,7 @@ _CONTACT = TypeSchema.of(Contact)
 _EXISTING_COLUMNS = [_CONTACT.name_of(attr) for attr in ("id", "display_name", "email_addresses")]
 
 
-class ContactSource(ServiceSource[Contact]):
+class ContactSource(FolderTreeSource[Contact]):
     """Enumerates a Graph contact folder (and its children) as one item per contact.
 
     Each item carries its sidecar record in ``metadata``, so the export's index is
@@ -96,44 +94,21 @@ class ContactSource(ServiceSource[Contact]):
 
     #: What a contact export preserves; see ``outlook.fidelity``.
     fidelity_dimensions = CONTACTS_EXPORT_DIMENSIONS
+    record = ContactRecord
+    root = "contacts"
 
     def __init__(self, folder: ContactFolder, options: ContactExportOptions | None = None) -> None:
         super().__init__()
-        self._folder = folder
+        self._owner = folder
         self._options = options or ContactExportOptions()
 
     def label(self) -> str:
-        name = getattr(self._folder, "display_name", None) or getattr(self._folder, "id", "contacts")
+        name = getattr(self._owner, "display_name", None) or getattr(self._owner, "id", "contacts")
         return f"contacts:{name}"
 
-    def list_items(self, progress: MigrationProgress = None) -> list[MigrationItem]:
-        path = self._options.root_name or slug(getattr(self._folder, "display_name", None)) or "contacts"
-        display = getattr(self._folder, "display_name", None) or path
-        items: list[MigrationItem] = []
-        self._collect(self._folder, path, display, items, progress)
-        self._enumerated = True
-        return items
-
-    def _collect(
-        self, folder: ContactFolder, path: str, display: str, items: list[MigrationItem], progress: MigrationProgress
-    ) -> None:
-        for contact in folder.contacts.select(list(ContactRecord.columns)).get_all().execute_query():
-            item = self._item(contact, path, display)
-            self._remember(item, contact)
-            items.append(item)
-            emit_progress(progress, done=len(items), stage="planning", items=[item])
-        if not self._options.include_subfolders:
-            return
-        for child in folder.child_folders.get().execute_query():
-            name = slug(getattr(child, "display_name", None)) or str(child.id)
-            child_display = getattr(child, "display_name", None) or name
-            self._collect(child, f"{path}/{name}", f"{display}/{child_display}", items, progress)
-
-    def _item(self, contact: Contact, path: str, display: str) -> MigrationItem:
-        # A contact has no byte size until its ``.vcf`` is rendered; ``read()`` fills it.
-        return ContactRecord.extract(
-            contact, path, display_path=display, extra_properties=self._options.extra_properties
-        ).to_item()
+    def members(self, owner: ContactFolder) -> Iterable[Contact]:
+        """The folder's contacts, projected on the columns a ``ContactRecord`` reads."""
+        return owner.contacts.select(self.record.columns).get_all().execute_query()
 
     def read(self, item: MigrationItem) -> bytes:
         """The contact's vCard document, rendered from the record in ``metadata``."""

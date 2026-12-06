@@ -68,7 +68,6 @@ from office365.migration.base import MigrationItem
 from office365.migration.outlook.adapters import ServiceSource, SidecarTreeSource, SidecarTreeTarget
 from office365.migration.outlook.calendar_models import CalendarExportOptions, CalendarImportOptions, EventRecord
 from office365.migration.outlook.fidelity import CALENDAR_EXPORT_DIMENSIONS, CALENDAR_IMPORT_DIMENSIONS
-from office365.migration.record import slug
 from office365.outlook.calendar.calendar import Calendar
 from office365.outlook.calendar.events.event import Event
 from office365.outlook.mail.messages.eventtype import EventType
@@ -76,7 +75,6 @@ from office365.permissions import require_permission
 from office365.runtime.client_request_exception import ClientRequestException
 from office365.runtime.http.prefer import prefer_outlook_timezone
 from office365.runtime.http.request_options import RequestOptions
-from office365.runtime.operations import emit_progress
 from office365.runtime.queries.create_entity import CreateEntityQuery
 from office365.runtime.schema import TypeSchema
 
@@ -102,46 +100,41 @@ class CalendarSource(ServiceSource[Event]):
 
     #: What a calendar export preserves; see ``outlook.fidelity``.
     fidelity_dimensions = CALENDAR_EXPORT_DIMENSIONS
+    record = EventRecord
+    root = "calendar"
+
+    #: A calendar's name is ``name``, not ``display_name``: it is the one family whose
+    #: owner is not a folder.
+    display_attribute = "name"
 
     def __init__(self, calendar: Calendar, options: CalendarExportOptions | None = None) -> None:
         super().__init__()
-        self._calendar = calendar
+        self._owner = calendar
         self._options = options or CalendarExportOptions()
 
     def label(self) -> str:
-        name = self._options.root_name or getattr(self._calendar, "name", None) or self._calendar.id
+        name = self._options.root_name or getattr(self._owner, "name", None) or self._owner.id
         return f"calendar:{name}"
 
     @require_permission(delegated=["Calendars.Read"], application=["Calendars.Read"])
     def list_items(self, progress: MigrationProgress = None) -> list[MigrationItem]:
-        root = self._options.root_name or slug(getattr(self._calendar, "name", None)) or "calendar"
-        display = getattr(self._calendar, "name", None) or root
-        items: list[MigrationItem] = []
-        for event in self._calendar.events.select(list(EventRecord.columns)).get_all().execute_query():
-            if not self._include(event):
-                continue
-            item = self._item(event, root, display)
-            self._remember(item, event)
-            items.append(item)
-            emit_progress(progress, done=len(items), stage="planning", items=[item])
-        self._enumerated = True
-        return items
+        return super().list_items(progress)
 
-    def _include(self, event: Event) -> bool:
+    def members(self, owner: Calendar) -> Iterable[Event]:
+        """The calendar's events, projected on the columns an ``EventRecord`` reads."""
+        return owner.events.select(self.record.columns).get_all().execute_query()
+
+    def wanted(self, member: Event) -> bool:
         """Whether an event is exported on its own (a series master, not an instance).
 
         An event that is neither a single instance nor a series master is an occurrence or
         an exception of a series, which the series already carries.
         """
-        if event.is_cancelled and not self._options.include_cancelled:
+        if member.is_cancelled and not self._options.include_cancelled:
             return False
-        if event.type_ in (EventType.singleInstance, EventType.seriesMaster):
+        if member.type_ in (EventType.singleInstance, EventType.seriesMaster):
             return True
         return self._options.include_recurring_instances
-
-    def _item(self, event: Event, path: str, display: str) -> MigrationItem:
-        # An event has no byte size until its ``.ics`` is rendered; ``read()`` fills it.
-        return EventRecord.extract(event, path, display, self._options.extra_properties).to_item()
 
     def read(self, item: MigrationItem) -> bytes:
         """The event's ``.ics`` document, rendered from the record in ``metadata``."""

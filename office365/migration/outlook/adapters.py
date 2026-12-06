@@ -55,6 +55,7 @@ from office365.migration.record import Record, slug
 from office365.outlook.mail.folders.folder import MailFolder
 from office365.outlook.mail.messages.message import Message
 from office365.permissions import require_permission
+from office365.runtime.client_object import ClientObject
 from office365.runtime.converters.scalars import parse_datetime
 from office365.runtime.operations import emit_progress
 
@@ -65,23 +66,104 @@ MANIFEST_NAME = "manifest.jsonl"
 SIDECAR_SUFFIX = ".json"
 
 #: The service object a source keeps beside each planned item.
-_Handle = TypeVar("_Handle")
+_Handle = TypeVar("_Handle", bound="ClientObject")
 
 #: The record type a tree holds, so a family's source answers its own record class.
 _TreeRecord = TypeVar("_TreeRecord", bound=Record)
 
 
 class ServiceSource(DataSource, Generic[_Handle]):
-    """A Graph collection read once, with the handle every planned item came from.
+    """A Graph collection read once, as one item per object, each object's handle kept.
+
+    A family names what only it can know: the record its objects become (``record``), the
+    collection to read (``members``), the noun its tree is rooted at (``root``), and which
+    objects it leaves out (``wanted``). Everything else is the same for a calendar's events
+    and a mailbox's messages — one item per object, addressed by the folder it came from,
+    its handle remembered, progress reported in the order the service returns them.
 
     ``metadata`` on an item is the record (JSON), so a plan loaded from disk carries no
     service objects; the handles live here and are rebuilt by one enumeration if the plan
     outlived the process.
     """
 
+    #: The record family the objects become: it names the columns to ask for, the item type,
+    #: the payload's suffix and the identity the tree keys an item by.
+    record: ClassVar[Type[Record]]
+
+    #: The noun the tree is rooted at when a caller names no root: ``mailbox``, ``calendar``.
+    root: ClassVar[str] = ""
+
+    #: The attribute of the object the collection hangs off that a reader sees as its name.
+    display_attribute: ClassVar[str] = "display_name"
+
+    #: The service object the collection hangs off, and the family's export options — every
+    #: family's carries the same facts: the manifest root, what to recurse through, and the
+    #: extra properties an export records so a round trip keeps them.
+    _owner: Any
+    _options: Any
+
     def __init__(self) -> None:
         self._handles: Dict[str, _Handle] = {}  # dest path -> service object
         self._enumerated = False
+
+    def list_items(self, progress: MigrationProgress = None) -> List[MigrationItem]:
+        """Every object below the one this source was opened on, in the service's order."""
+        display = getattr(self._owner, self.display_attribute, None)
+        path = self._options.root_name or slug(display) or self.root
+        items: List[MigrationItem] = []
+        self._walk(self._owner, path, display or path, items, progress)
+        self._enumerated = True
+        return items
+
+    def members(self, owner: Any) -> Iterable[_Handle]:
+        """The objects one owner holds, as a page-at-a-time collection to iterate."""
+        raise NotImplementedError
+
+    def wanted(self, member: _Handle) -> bool:
+        """Whether this object belongs in the tree; a family that filters names why."""
+        return True
+
+    def children(self, owner: Any) -> Iterable[Any]:
+        """The owners below this one: none for a calendar, a folder's subfolders for a mailbox."""
+        return ()
+
+    def _walk(
+        self,
+        owner: Any,
+        path: str,
+        display: str,
+        items: List[MigrationItem],
+        progress: MigrationProgress,
+    ) -> None:
+        """One item per wanted object of ``owner``, then the same for every child owner.
+
+        Each child is addressed by the slug of its display name — or by its id when it has
+        none — and displayed by its display name, because a reader navigates by name while
+        the service answers by id.
+        """
+        for member in self.members(owner):
+            if not self.wanted(member):
+                continue
+            item = self._item(member, path, display)
+            self._remember(item, member)
+            items.append(item)
+            emit_progress(progress, done=len(items), stage="planning", items=[item])
+        for child in self.children(owner):
+            name = slug(getattr(child, "display_name", None)) or str(child.id)
+            child_display = getattr(child, "display_name", None) or name
+            self._walk(child, f"{path}/{name}", f"{display}/{child_display}", items, progress)
+
+    def _item(self, member: _Handle, path: str, display: str) -> MigrationItem:
+        """The planned item for one object: its record, addressed by the folder it sits in.
+
+        The record owns every field of it — the destination path, the type, the stamps, the
+        identity and the JSON an import replays — so what a family's ``_item`` used to copy
+        by hand is one call. The size is the one thing it cannot know yet: an export whose
+        payload is rendered on read leaves it at ``0`` for ``read()`` to fill.
+        """
+        return self.record.extract(
+            member, path, display_path=display, extra_properties=self._options.extra_properties
+        ).to_item()
 
     def _remember(self, item: MigrationItem, handle: _Handle) -> None:
         """Keep the object a planned item was read from."""
@@ -98,7 +180,20 @@ class ServiceSource(DataSource, Generic[_Handle]):
         return handle
 
 
-class MailFolderSource(ServiceSource[Message]):
+class FolderTreeSource(ServiceSource[_Handle]):
+    """A source whose owner holds subfolders: each folder's objects, then each subfolder's.
+
+    A mailbox and a contacts folder are this shape; a calendar is not. The one thing the
+    shape adds is the recursion, and whether a family recurses at all is its own option.
+    """
+
+    def children(self, owner: Any) -> Iterable[Any]:
+        if not self._options.include_subfolders:
+            return ()
+        return owner.child_folders.get().execute_query()
+
+
+class MailFolderSource(FolderTreeSource[Message]):
     """Enumerates a Graph mail folder (recursively) as one item per message.
 
     Each item carries its record in ``metadata``, so the export's index is written from the
@@ -107,45 +202,25 @@ class MailFolderSource(ServiceSource[Message]):
 
     #: A mailbox has none of the SharePoint dimensions; see ``outlook.fidelity``.
     fidelity_dimensions = MAIL_EXPORT_DIMENSIONS
+    record = MessageRecord
+    root = "mailbox"
 
     def __init__(self, folder: MailFolder, options: MailExportOptions | None = None) -> None:
         super().__init__()
-        self._folder = folder
+        self._owner = folder
         self._options = options or MailExportOptions()
 
     def label(self) -> str:
-        name = self._options.root_name or getattr(self._folder, "display_name", None) or self._folder.id
+        name = self._options.root_name or getattr(self._owner, "display_name", None) or self._owner.id
         return f"mail:{name}"
 
-    def list_items(self, progress: MigrationProgress = None) -> List[MigrationItem]:
-        root = self._options.root_name or slug(getattr(self._folder, "display_name", None)) or "mailbox"
-        display = getattr(self._folder, "display_name", None) or root
-        items: List[MigrationItem] = []
-        self._collect(self._folder, root, display, items, progress)
-        self._enumerated = True
-        return items
+    def members(self, owner: MailFolder) -> Iterable[Message]:
+        """The folder's messages, projected on the columns a ``MessageRecord`` reads."""
+        return owner.messages.select(self.record.columns).get_all().execute_query()
 
-    def _collect(
-        self, folder: MailFolder, path: str, display: str, items: List[MigrationItem], progress: MigrationProgress
-    ) -> None:
-        for message in folder.messages.select(list(MessageRecord.columns)).get_all().execute_query():
-            if message.is_draft and not self._options.include_drafts:
-                continue
-            item = self._item(message, path, display)
-            self._remember(item, message)
-            items.append(item)
-            emit_progress(progress, done=len(items), stage="planning", items=[item])
-        if not self._options.include_subfolders:
-            return
-        for child in folder.child_folders.get().execute_query():
-            name = slug(getattr(child, "display_name", None)) or str(child.id)
-            child_display = getattr(child, "display_name", None) or name
-            self._collect(child, f"{path}/{name}", f"{display}/{child_display}", items, progress)
-
-    def _item(self, message: Message, path: str, display: str) -> MigrationItem:
-        # The projection cannot ask for ``size`` (the backend rejects the column), so the
-        # count is filled in by ``read()`` once the bytes are in hand.
-        return MessageRecord.extract(message, path, display, self._options.extra_properties).to_item()
+    def wanted(self, member: Message) -> bool:
+        """Whether a draft belongs in the tree; ``include_drafts`` says."""
+        return self._options.include_drafts or not member.is_draft
 
     @require_permission(
         delegated=["Mail.Read"],
