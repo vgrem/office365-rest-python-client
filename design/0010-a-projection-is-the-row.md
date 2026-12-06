@@ -1,9 +1,9 @@
 # 0010 — A projection is the model's row, not a class beside it
 
 Status: adopted in part. §3 is implemented (`office365/sharepoint/fields/item_schema.py`,
-`FieldLookup.lookup_list_id`, `ThrottleMonitor.to_dict` deleted) and so is §7 A (the assessment
-layer's `...Record` → `...Row`); §5–§7's remaining slices follow, and they are the same rule
-applied to the rest of `migration/`.
+`FieldLookup.lookup_list_id`, `ThrottleMonitor.to_dict` deleted); so are §7 A (the assessment
+layer's `...Record` → `...Row`) and §7 C (`to_dict`/`from_dict` → `to_json`/`from_json`); §5–§7's
+remaining slices follow, and they are the same rule applied to the rest of `migration/`.
 
 Contents
 
@@ -175,9 +175,22 @@ no change, and — where requests can change — a scripted-transport differenti
   `ScanReport.rows`, `RowT`. A scan emits printed rows; a `Record` is a document node.
 - **B. Pages** (0009 §8): `PageRecord` + `HomePageRecord`; delete `PageInfo`, `PageLibrary`,
   `PageHandoff`, `PageCopyReport`, `verify_page_copy`; emit a `Report`.
-- **C. `to_dict`/`from_dict` → `to_json`/`from_json`** across `migration/` and
-  `lists/definition.py`, with `ListDefinition.from_json(data)` taking no context (§5, and
-  0009 §6).
+- **C. `to_dict`/`from_dict` → `to_json`/`from_json`** — **done**, with one deviation. Every
+  serializer in `migration/` (`runtime/verification`, `map`, `delta`, `site_scope` × 2,
+  `security`, `structure` × 2, `site_verify`, `verify`, `fidelity`) and the six on
+  `lists/definition.py`'s three definitions — and `item_to_dict`/`item_from_dict`, which became
+  `MigrationItem.to_json`/`.from_json` rather than two module functions that take an item — now
+  answers to the direction it reads or writes.
+
+  `ListDefinition.from_json(data, context)` keeps the context: a model object on this library's
+  terms cannot be built without one (`ClientObject.__init__` requires it), and the only context
+  a file-read definition would want is one that *is no site* — a library fact
+  `migration/offline.py` currently owns, and one to name before the parameter can go.
+
+  Both `ScanReport.to_json()`/`to_csv()` are gone: a report's form is `to_records()`, and the
+  sinks that turn records into files already exist (`write_records`, `write_json`,
+  `write_dataset`). `MigrationTask.to_json()` answers the SPMT task object; the file writer
+  indents.
 - **D. One scope per commit** (0008 §5 order): settings → site scope → security → navigation
   → branding → web structure → list structure. Each one deletes its report/diff type and its
   `verify_*`, and each one is the same `extract` / `apply` / `diff` triple on a `Record`.

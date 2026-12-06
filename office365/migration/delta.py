@@ -16,7 +16,7 @@ is compared against the one a previous run wrote, so a copy that is re-driven ca
 - **added** — in the new plan only: genuinely new, or never copied before.
 
 Detection is deliberately side-effect free: nothing is deleted or moved on the
-target. The report is data (:meth:`DeltaReport.to_dict`) plus human notes
+target. The report is data (:meth:`DeltaReport.to_json`) plus human notes
 (:meth:`DeltaReport.notes`), so drift is surfaced instead of being guessed at.
 
 Identity limits are stated rather than papered over. A move is only recognizable
@@ -125,7 +125,7 @@ class DeltaReport:
             )
         return notes
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         """A JSON-serializable projection of the report."""
         return {
             "baseline": self.baseline,

@@ -57,7 +57,7 @@ class VerificationReport:
             f"issues: {len(self.mismatches)}, unverifiable: {len(self.unverifiable)}"
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         """A JSON-serializable form (for reports/evidence packs)."""
         return {
             "source_count": self.source_count,

@@ -7,8 +7,8 @@ to land. This module replays a **read-only definition** of a source list
 projection of the list) onto a target list (:func:`provision_list_structure`)
 before content is copied.
 
-The definition round-trips through :meth:`ListDefinition.to_dict` /
-:meth:`ListDefinition.from_dict` (JSON-friendly), so a plan can be captured once
+The definition round-trips through :meth:`ListDefinition.to_json` /
+:meth:`ListDefinition.from_json` (JSON-friendly), so a plan can be captured once
 and replayed.
 
 Replay policy, deliberately:
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
     from office365.sharepoint.lists.list import List as SPList
     from office365.sharepoint.webs.web import Web
 
-#: A definition or a report as the snapshot file holds it: the names its own ``from_dict`` reads,
+#: A definition or a report as the snapshot file holds it: the names its own ``from_json`` reads,
 #: and only what ``json`` can write. The mapping is anonymous on purpose -- the reader is the one
 #: place that knows which name is which field, and the dataclass is the shape -- so this names
 #: "a JSON object", not "a bag of anything".
@@ -118,7 +118,7 @@ SCHEMA_ATTRIBUTE_NOISE = CONTAINER_ATTRIBUTES | SERVER_ASSIGNED_ATTRIBUTES
 def save_list_structure(structure: ListDefinition, path: str | Path) -> Path:
     """Write a snapshot as JSON — the structure sidecar of an export bundle.
 
-    The file is exactly :meth:`ListDefinition.to_dict`, so a snapshot captured by
+    The file is exactly :meth:`ListDefinition.to_json`, so a snapshot captured by
     ``capture_structure.py`` loads back unchanged and one written here opens there.
     The file states the version it was written at: a reader refuses one it does not know
     rather than reading a differently-shaped document as if it were this one.
@@ -136,7 +136,7 @@ def save_list_structure(structure: ListDefinition, path: str | Path) -> Path:
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(structure.to_dict(), indent=2), encoding="utf-8")
+    target.write_text(json.dumps(structure.to_json(), indent=2), encoding="utf-8")
     return target
 
 
@@ -158,7 +158,7 @@ def load_list_structure(path: str | Path) -> ListDefinition:
             f"{str(path)!r} is not a list-structure snapshot: the top level is a JSON "
             f"{type(data).__name__}, not an object"
         )
-    return ListDefinition.from_dict(data, offline_sharepoint_context())
+    return ListDefinition.from_json(data, offline_sharepoint_context())
 
 
 @site_access(SiteLevel.MANAGE)
@@ -566,7 +566,7 @@ class WebScopeStructure:
         """Whether the target web already carries every web-scope definition."""
         return not self.columns and not self.content_types
 
-    def to_dict(self) -> JsonObject:
+    def to_json(self) -> JsonObject:
         """A JSON-serializable form."""
         return {"columns": list(self.columns), "content_types": list(self.content_types)}
 
@@ -691,7 +691,7 @@ class WebScopeProvisionReport:
             parts.append(f"{len(self.failed)} failed")
         return "web-scope columns: " + ", ".join(parts)
 
-    def to_dict(self) -> JsonObject:
+    def to_json(self) -> JsonObject:
         """A JSON-serializable form."""
         return {
             "created": list(self.created),

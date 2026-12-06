@@ -82,7 +82,7 @@ class StructureReport:
             f"column attributes: {len(self.column_mismatches)}, formatting: {len(self.formatting_mismatches)}"
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         """A JSON-serializable form (for reports/evidence packs)."""
         return {
             "list_title": self.list_title,

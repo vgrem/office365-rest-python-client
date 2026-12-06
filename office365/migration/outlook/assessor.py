@@ -36,7 +36,7 @@ class MailboxAssessor:
 
     Example:
         >>> report = MailboxAssessor(client.me).assess()
-        >>> print(report.scan_report(MailboxFolderScan).to_csv())
+        >>> report.scan_report(MailboxFolderScan).to_records()
     """
 
     def __init__(self, user: User, options: OutlookOptions | None = None) -> None:

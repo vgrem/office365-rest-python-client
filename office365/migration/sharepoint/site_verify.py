@@ -9,7 +9,7 @@ example did, which makes it easy to forget one and impossible to answer "did thi
 web migrate?" with a single value.
 
 :func:`verify_site` folds them into a :class:`SiteVerificationReport`: one
-``ok`` flag, one ``summary()`` line, and a JSON-serializable ``to_dict()`` for an
+``ok`` flag, one ``summary()`` line, and a JSON-serializable ``to_json()`` for an
 evidence pack. It performs **no writes** — every check issues GETs only.
 
 Only the checks a run actually claims are run (a run without
@@ -106,14 +106,14 @@ class SiteVerificationReport:
         url = f" {self.url}" if self.url else ""
         return f"{status} |{url} | {detail}"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_json(self) -> Dict[str, Any]:
         """A JSON-serializable form (for reports/evidence packs)."""
         return {
             "url": self.url,
             "ok": self.ok,
             "complete": self.complete,
             "checked": list(self.checked),
-            "lists": [report.to_dict() for report in self.lists],
+            "lists": [report.to_json() for report in self.lists],
             "findings": {name: list(notes) for name, notes in self.findings.items()},
             "unverifiable": list(self.unverifiable),
         }

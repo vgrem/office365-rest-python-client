@@ -204,6 +204,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`TypeSchema.of`, `ItemSchema.of`, `Catalog.of`); a function that parses a document answers
   to the direction it parses.
 
+- **A value states its JSON direction, not `to_dict`.** The migration layer's twenty-one
+  serializers are `to_json`/`from_json` — `runtime.verification`, `ContentTypeMap`,
+  `DeltaReport`, `SiteScope` and `SiteScopeDiff`, `ListSecurityReport`, `WebScopeStructure` and
+  `WebScopeProvisionReport`, `SiteVerificationReport`, `StructureReport`, `FidelityReport`, and
+  the three `ListDefinition`/`ContentTypeDefinition`/`ViewDefinition` types — and
+  `item_to_dict`/`item_from_dict` became `MigrationItem.to_json`/`.from_json` instead of two
+  module functions that take an item. The whole library then spells one word for what a value
+  looks like as JSON: `ClientObject.to_json()` already did.
+
+- **A report is a value, so it does not write files.** `ScanReport.to_json()` and `to_csv()`
+  returned text that duplicated `write_json` and `write_records` — and `to_json()` meant the
+  object two classes up in the same module, because `AssessmentReport` is a `ClientValue`. The
+  report's form is `to_records()`, and the record sinks write it in whichever format a caller
+  wants (`migration.report_io.write_dataset`). `MigrationTask.to_json()` likewise answers the
+  SPMT task object rather than indented text; the writer indents, and `from_json` still accepts
+  a task file's text, because that is the cmdlet's own argument.
+
 - **An assessment scan emits rows, and only a migration emits records.** `SiteScanRecord` and
   the report dataclasses named after it — `CheckedOutFilesRecord`, `FileVersionsRecord`,
   `LargeExcelFilesRecord`, `BrowserFileHandlingRecord`, `LongOneDriveUrlsRecord`,

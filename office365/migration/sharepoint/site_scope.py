@@ -106,7 +106,7 @@ class SiteScope:
     site_features: List[str] = field(default_factory=list)
     regional: Dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_json(self) -> Dict[str, Any]:
         """A JSON-serializable form."""
         return {
             "web_features": list(self.web_features),
@@ -130,7 +130,7 @@ class SiteScopeDiff:
         """Whether the target carries everything the source had (extras are not a loss)."""
         return not self.missing_web_features and not self.missing_site_features and not self.regional
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_json(self) -> Dict[str, Any]:
         """A JSON-serializable form (``regional`` maps a name to ``[source, target]``)."""
         return {
             "missing_web_features": list(self.missing_web_features),

@@ -101,7 +101,7 @@ class ListSecurityReport:
             detail += f", {len(self.applied)} applied"
         return detail
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         """JSON-friendly shape."""
         return {"restricted": list(self.restricted), "applied": list(self.applied)}
 

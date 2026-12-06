@@ -17,9 +17,9 @@ prerequisite. Use ``--site-url`` for a single-site deep scan instead.
 from __future__ import annotations
 
 import argparse
-import os
 
 from office365.migration import AssessmentOptions, MigrationAssessor, MigrationTenantAssessor
+from office365.migration.report_io import write_dataset
 from office365.sharepoint.client_context import ClientContext
 from office365.sharepoint.tenant.administration.tenant import Tenant
 from tests.settings import admin_site_url, client_id, password, tenant, username
@@ -29,11 +29,7 @@ def write_report(output_dir: str, scan) -> str | None:
     """Write the scan's typed rows as one ``LargeSites-detail.json``."""
     if scan is None or not scan.rows:
         return None
-    os.makedirs(output_dir, exist_ok=True)
-    path = os.path.join(output_dir, "LargeSites-detail.json")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(scan.to_json())
-    return path
+    return write_dataset(scan.to_records(), output_dir, "LargeSites-detail", fmt="json", columns=scan.columns)
 
 
 def main():

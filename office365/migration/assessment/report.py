@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import csv
-import io
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -23,8 +20,10 @@ class ScanReport(Generic[RowT]):
     """SMAT-style detail report produced by one scan (``<Scan>-detail.csv``).
 
     ``rows`` are typed values (each scan declares its own row type, whose dataclass
-    fields are the SMAT column headers), so the neutral record form and the CSV/JSON
-    projections are trivial.
+    fields are the SMAT column headers), so :meth:`to_records` is the whole of the
+    report's *form*: a CSV or JSON file is a sink the record flow already has
+    (``runtime.converters.csv_writer.write_records`` / ``write_json`` /
+    ``migration.report_io.write_dataset``), and a report is a value, not a serializer.
     """
 
     name: str
@@ -44,18 +43,6 @@ class ScanReport(Generic[RowT]):
                 values[column] = value if value is not None else "n/a"
             projected.append(values)
         return projected
-
-    def to_json(self) -> str:
-        """Compact JSON of the report rows."""
-        return json.dumps(self.to_records(), indent=2)
-
-    def to_csv(self) -> str:
-        """CSV of the report rows, header from ``columns``."""
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=list(self.columns), restval="n/a")
-        writer.writeheader()
-        writer.writerows(self.to_records())
-        return buffer.getvalue()
 
 
 class AssessmentReport(ClientValue):

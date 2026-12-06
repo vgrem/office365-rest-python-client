@@ -260,7 +260,7 @@ record.apply(target)`, nothing more.
 
 ## 6. Why nothing takes a context
 
-`ListDefinition.from_dict(data, context)` and `load_list_structure(path)` (which reaches for
+`ListDefinition.from_json(data, context)` and `load_list_structure(path)` (which reaches for
 `offline_sharepoint_context()`) exist because `Field(context).hydrate(doc)` needs *some*
 context. That is a construction requirement of `ClientObject`, not a fact about the document:
 nothing is ever sent through it. Proof — `_provision_columns` hands the captured `Field` objects

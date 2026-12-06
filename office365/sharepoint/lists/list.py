@@ -913,7 +913,7 @@ class List(SecurableObject):
         """Read this list's definition: its container facts, columns, content types and views.
 
         Issues GET requests only -- nothing is written. The result round-trips through
-        :meth:`ListDefinition.to_dict` / :meth:`ListDefinition.from_dict`, so a plan can be
+        :meth:`ListDefinition.to_json` / :meth:`ListDefinition.from_json`, so a plan can be
         captured once and replayed onto another list later:
 
             >>> definition = source.definition()

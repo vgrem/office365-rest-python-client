@@ -163,7 +163,7 @@ _PLANNED = [
 
 def _carried(context: ClientContext, *columns: dict[str, Any]) -> list[Field]:
     """The columns of a captured definition -- the shape a replay is handed."""
-    return ListDefinition.from_dict({"version": 2, "fields": list(columns)}, context).fields
+    return ListDefinition.from_json({"version": 2, "fields": list(columns)}, context).fields
 
 
 def _columns(context: ClientContext, transport: RoutingTransport, *columns: dict[str, Any]) -> dict[str, str]:

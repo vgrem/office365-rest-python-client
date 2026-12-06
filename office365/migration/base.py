@@ -100,6 +100,30 @@ class MigrationItem:
     # portable export writes its own index; the runner never interprets it.
     metadata: dict[str, Any] | None = None
 
+    def to_json(self) -> dict:
+        """The item as a JSON-safe object (enum and error by value).
+
+        ``versions`` (transient version blobs, read only during a run) is dropped — it is not
+        JSON-serializable and lives on the in-flight item only.
+        """
+        data = asdict(self)
+        data.pop("versions", None)
+        data["status"] = self.status.value
+        data["error"] = str(self.error) if self.error else None
+        return data
+
+    @classmethod
+    def from_json(cls, data: dict) -> "MigrationItem":
+        """Rebuild an item from :meth:`to_json` output (missing keys keep the defaults)."""
+        kwargs = {f.name: data[f.name] for f in fields(cls) if f.name in data}
+        if "status" in kwargs:
+            kwargs["status"] = ItemStatus(kwargs["status"])
+        for principal_field in ("author", "editor"):
+            value = kwargs.get(principal_field)
+            if isinstance(value, dict):
+                kwargs[principal_field] = Principal(**value)
+        return cls(**kwargs)
+
 
 # SharePoint Online renders ``UserInfo.UserId.NameId`` as a 16-character hex PUID
 # (e.g. ``100320006514b083``). A GUID (dashed), a claims login, or the app
@@ -246,28 +270,3 @@ class MigrationOptions:
     # are, which is correct inside one tenant. See
     # :class:`~office365.migration.identity.IdentityMap`.
     identity_map: "IdentityMap | None" = None
-
-
-def item_to_dict(item: MigrationItem) -> dict:
-    """Serialize a ``MigrationItem`` to a JSON-safe dict (enum/error by value).
-
-    ``versions`` (transient version blobs, read only during a run) is dropped — it
-    is not JSON-serializable and lives on the in-flight item only.
-    """
-    data = asdict(item)
-    data.pop("versions", None)
-    data["status"] = item.status.value
-    data["error"] = str(item.error) if item.error else None
-    return data
-
-
-def item_from_dict(data: dict) -> MigrationItem:
-    """Rebuild a ``MigrationItem`` (missing fields fall back to dataclass defaults)."""
-    kwargs = {f.name: data[f.name] for f in fields(MigrationItem) if f.name in data}
-    if "status" in kwargs:
-        kwargs["status"] = ItemStatus(kwargs["status"])
-    for principal_field in ("author", "editor"):
-        value = kwargs.get(principal_field)
-        if isinstance(value, dict):
-            kwargs[principal_field] = Principal(**value)
-    return MigrationItem(**kwargs)

@@ -84,12 +84,12 @@ from office365.sharepoint.tenant.administration.tenant import Tenant
 
 report = MigrationTenantAssessor(Tenant(admin_client)).assess().execute_query().value
 scan = report.scan_report(LargeSitesScanner)
-print(scan.to_csv())  # SMAT LargeSites-detail.csv (typed rows -> trivial export)
+print(scan.to_records())  # SMAT LargeSites-detail rows (typed -> plain dicts)
 ```
 
 Each scan report has a typed row model — the dataclass fields are the SMAT
-column headers — so `to_records()` / `to_json()` / `to_csv()` are one-liners
-and `None` renders as `n/a`.
+column headers — so `to_records()` is the whole of the report's form and any
+sink writes it (`write_records`, `write_json`, `write_dataset`); `None` renders as `n/a`.
 
 Implemented | SMAT roadmap scans (planned)
 --- | ---

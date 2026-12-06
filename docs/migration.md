@@ -883,10 +883,10 @@ definition = sp_list.definition()
 print(definition.title, len(definition.fields), len(definition.content_types), len(definition.views))
 
 with open("projects.structure.json", "w", encoding="utf-8") as fh:
-    json.dump(definition.to_dict(), fh, indent=2)
+    json.dump(definition.to_json(), fh, indent=2)
 
 with open("projects.structure.json", encoding="utf-8") as fh:
-    restored = ListDefinition.from_dict(json.load(fh), offline_sharepoint_context())
+    restored = ListDefinition.from_json(json.load(fh), offline_sharepoint_context())
 ```
 
 Reading a definition back needs a client context, because a model object cannot exist
@@ -1084,7 +1084,7 @@ bundle/
 The sidecar sits **beside** `content/`, never inside it — a files source migrates
 every file it finds, so a snapshot in the tree would be copied into the library.
 `save_list_structure` / `load_list_structure` read and write it (the file is
-plain `ListDefinition.to_dict()` JSON, which `capture_structure.py` also writes):
+plain `ListDefinition.to_json()` JSON, which `capture_structure.py` also writes):
 
 ```python
 from office365.migration import ConflictResolution, MigrationJob, MigrationOptions
@@ -1636,7 +1636,7 @@ To see what a pair will actually honor **before** a run, ask for a report —
 report = MigrationJob(source, target, MigrationOptions(preserve_timestamps=True)).fidelity()
 print(report.summary())  # "not requested: permissions, versions | UNSUPPORTED: timestamps"
 print(report.matrix_summary())  # "content=delivered, versions=unsupported, ..."
-print(report.to_dict())  # JSON-serializable, for reports/status
+print(report.to_json())  # JSON-serializable, for reports/status
 ```
 
 `fidelity()` is informational and never raises. **`plan()` does not stay
@@ -2053,7 +2053,7 @@ This is deliberate: a *partial* verification is never silently reported as a pas
 ```python
 report = job.verify()
 print(report.summary())  # "OK | ..." / "PARTIAL | ..." / "MISMATCH | ..."
-print(report.to_dict())  # JSON-serializable evidence
+print(report.to_json())  # JSON-serializable evidence
 assert report.complete
 ```
 
@@ -2115,7 +2115,7 @@ from office365.migration.sharepoint import verify_list_structure
 report = verify_list_structure(source_list, target_list)
 print(report.summary())  # "MISMATCH | Projects | columns: 2, content types: 1, views: 0, field links: 1, ..."
 if not report.ok:
-    print(report.to_dict())
+    print(report.to_json())
 ```
 
 Only *missing* structure is reported: a freshly created target list legitimately

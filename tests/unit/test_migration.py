@@ -464,7 +464,7 @@ def test_a_saved_snapshot_loads_back_as_the_same_structure(tmp_path):
     structure_module.save_list_structure(structure, path)
 
     loaded = structure_module.load_list_structure(path)
-    assert loaded.to_dict() == structure.to_dict()
+    assert loaded.to_json() == structure.to_json()
     # The one fact a model does not carry as a member keeps its order beside the document.
     assert loaded.views[0].field_internal_names == ["Client"]
     assert loaded.content_types[0].field_internal_names == ["Client"]
@@ -473,7 +473,7 @@ def test_a_saved_snapshot_loads_back_as_the_same_structure(tmp_path):
 def test_a_snapshot_an_older_reader_wrote_is_refused():
     """Version 1 spelled its definitions by hand, so reading it as a document would lie."""
     with pytest.raises(ValueError, match="version 1 stores"):
-        ListDefinition.from_dict({"version": 1, "fields": []}, offline_sharepoint_context())
+        ListDefinition.from_json({"version": 1, "fields": []}, offline_sharepoint_context())
 
 
 # --- what a target is missing from a definition --------------------------------------

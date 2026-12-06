@@ -462,7 +462,7 @@ class MigrationSession:
         Empty before any task is added. Each entry is a JSON-serializable dict
         (see :class:`~office365.migration.fidelity.FidelityReport`).
         """
-        return [entry.job.fidelity().to_dict() for entry in self._tasks]
+        return [entry.job.fidelity().to_json() for entry in self._tasks]
 
     def delta(self) -> list["DeltaReport"]:
         """Per-task drift against the plan the previous run persisted.

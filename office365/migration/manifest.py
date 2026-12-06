@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from office365.migration.base import ItemStatus, MigrationItem, item_from_dict, item_to_dict
+from office365.migration.base import ItemStatus, MigrationItem
 from office365.runtime.persistence import atomic_write_json
 
 if TYPE_CHECKING:
@@ -67,10 +67,10 @@ class Manifest:
         mid-save never leaves a truncated manifest, and missing parent
         directories are created.
         """
-        atomic_write_json(path, [item_to_dict(i) for i in self._items])
+        atomic_write_json(path, [item.to_json() for item in self._items])
 
     @classmethod
     def load(cls, path: str | Path) -> "Manifest":
         """Load a manifest previously persisted with :meth:`save`."""
         with open(path, "r", encoding="utf-8") as f:
-            return cls([item_from_dict(d) for d in json.load(f)])
+            return cls([MigrationItem.from_json(d) for d in json.load(f)])

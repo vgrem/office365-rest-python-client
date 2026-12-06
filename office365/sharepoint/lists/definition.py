@@ -3,8 +3,8 @@
 A whole-site migration recreates each target list container, but content copied into a list
 whose custom columns, content types or views do not exist yet has nowhere to land.
 :meth:`~office365.sharepoint.lists.list.List.definition` reads one off a live list (GETs only)
-and this module holds what it returns, which round-trips through :meth:`ListDefinition.to_dict`
-and :meth:`ListDefinition.from_dict` so a plan can be captured once and replayed later.
+and this module holds what it returns, which round-trips through :meth:`ListDefinition.to_json`
+and :meth:`ListDefinition.from_json` so a plan can be captured once and replayed later.
 
 What a definition holds, and why each part is here:
 
@@ -60,7 +60,7 @@ JsonObject = dict[str, Any]
 
 #: What a definition file's ``version`` says. Version 1 spelled every column, content type and
 #: view as a hand-written dataclass member; from version 2 on, each definition is the *model's*
-#: own document, so a version-1 file cannot be read and :meth:`ListDefinition.from_dict` says so.
+#: own document, so a version-1 file cannot be read and :meth:`ListDefinition.from_json` says so.
 SNAPSHOT_VERSION = 2
 
 #: Field properties requested per column, and nothing else: the two roles a column's members
@@ -99,7 +99,7 @@ class ContentTypeDefinition:
     content_type: ContentType
     field_internal_names: List[str] = dc_field(default_factory=list)
 
-    def to_dict(self) -> JsonObject:
+    def to_json(self) -> JsonObject:
         """The definition's JSON form: the service's document, plus the links beside it."""
         return {
             "content_type": self.content_type.to_json(),
@@ -107,8 +107,8 @@ class ContentTypeDefinition:
         }
 
     @classmethod
-    def from_dict(cls, data: JsonObject, context: "ClientContext") -> "ContentTypeDefinition":
-        """Rebuild a content type's definition from :meth:`to_dict` output."""
+    def from_json(cls, data: JsonObject, context: "ClientContext") -> "ContentTypeDefinition":
+        """Rebuild a content type's definition from :meth:`to_json` output."""
         return cls(
             content_type=ContentType(context).hydrate(data.get("content_type") or {}),
             field_internal_names=[name for name in data.get("field_internal_names") or [] if name],
@@ -144,13 +144,13 @@ class ViewDefinition:
     view: View
     field_internal_names: List[str] = dc_field(default_factory=list)
 
-    def to_dict(self) -> JsonObject:
+    def to_json(self) -> JsonObject:
         """The definition's JSON form: the service's document, plus the columns beside it."""
         return {"view": self.view.to_json(), "field_internal_names": list(self.field_internal_names)}
 
     @classmethod
-    def from_dict(cls, data: JsonObject, context: "ClientContext") -> "ViewDefinition":
-        """Rebuild a view's definition from :meth:`to_dict` output."""
+    def from_json(cls, data: JsonObject, context: "ClientContext") -> "ViewDefinition":
+        """Rebuild a view's definition from :meth:`to_json` output."""
         return cls(
             view=View(context).hydrate(data.get("view") or {}),
             field_internal_names=[name for name in data.get("field_internal_names") or [] if name],
@@ -352,7 +352,7 @@ class ListDefinition:
             view_formatting_differences=tuple(view_formatting),
         )
 
-    def to_dict(self) -> JsonObject:
+    def to_json(self) -> JsonObject:
         """The definition's JSON form: this class's own members, and each model's document."""
         return {
             "version": SNAPSHOT_VERSION,
@@ -363,13 +363,13 @@ class ListDefinition:
             "content_types_enabled": self.content_types_enabled,
             "settings": dict(self.settings),
             "fields": [field.to_json() for field in self.fields],
-            "content_types": [item.to_dict() for item in self.content_types],
-            "views": [item.to_dict() for item in self.views],
+            "content_types": [item.to_json() for item in self.content_types],
+            "views": [item.to_json() for item in self.views],
         }
 
     @classmethod
-    def from_dict(cls, data: JsonObject, context: "ClientContext") -> "ListDefinition":
-        """Rebuild a definition from :meth:`to_dict` output (unknown keys ignored).
+    def from_json(cls, data: JsonObject, context: "ClientContext") -> "ListDefinition":
+        """Rebuild a definition from :meth:`to_json` output (unknown keys ignored).
 
         Args:
             data: The JSON object a definition was written as.
@@ -397,6 +397,6 @@ class ListDefinition:
             content_types_enabled=data.get("content_types_enabled"),
             settings=dict(data.get("settings") or {}),
             fields=[Field(context).hydrate(item) for item in data.get("fields") or []],
-            content_types=[ContentTypeDefinition.from_dict(item, context) for item in data.get("content_types") or []],
-            views=[ViewDefinition.from_dict(item, context) for item in data.get("views") or []],
+            content_types=[ContentTypeDefinition.from_json(item, context) for item in data.get("content_types") or []],
+            views=[ViewDefinition.from_json(item, context) for item in data.get("views") or []],
         )

@@ -81,7 +81,7 @@ class FidelityReport:
         """Whether every *requested* fidelity flag can be honored."""
         return not self.unsupported
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         """A JSON-serializable form (for reports / session status)."""
         return {
             "preserved": list(self.preserved),

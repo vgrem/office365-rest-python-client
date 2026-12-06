@@ -52,13 +52,13 @@ class ContentTypeMap:
             return source_id
         return self.entries.get(source_id, source_id)
 
-    def to_dict(self) -> Dict[str, Dict[str, str]]:
-        """Return a JSON-friendly ``{"entries": {...}}`` dict."""
+    def to_json(self) -> Dict[str, Dict[str, str]]:
+        """The map as a JSON object: ``{"entries": {...}}``."""
         return {"entries": dict(self.entries)}
 
     @classmethod
-    def from_dict(cls, data: JsonObject) -> "ContentTypeMap":
-        """Rebuild a map from :meth:`to_dict` output."""
+    def from_json(cls, data: JsonObject) -> "ContentTypeMap":
+        """Rebuild a map from :meth:`to_json` output."""
         return cls(entries=dict(data.get("entries") or {}))
 
     @classmethod

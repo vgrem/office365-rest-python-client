@@ -37,8 +37,8 @@ sits beside `List`, which is what it describes:
 
 ```
 List.definition()        -> ListDefinition          (attached: reads the list)
-ListDefinition.to_dict() -> dict                    (detached: JSON, no context)
-ListDefinition.from_dict(d) -> ListDefinition       (detached)
+ListDefinition.to_json() -> dict                    (detached: JSON, no reads)
+ListDefinition.from_json(d, ctx) -> ListDefinition  (detached: one context to build models in)
 ListDefinition.diff(found) -> DefinitionDiff        (detached + one read of the target)
 provision_list_structure(source_list, target_list, ...)  (attached: writes)
 ```

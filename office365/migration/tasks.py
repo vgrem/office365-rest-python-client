@@ -74,7 +74,11 @@ class MigrationTask:
 
     @classmethod
     def from_json(cls, definition: str | dict) -> "MigrationTask":
-        """Parse an SPMT JSON task definition (``Add-SPMTTask -JsonDefinition``)."""
+        """Parse an SPMT JSON task definition (``Add-SPMTTask -JsonDefinition``).
+
+        The cmdlet's own argument is the task *file's text*, so that spelling is accepted
+        beside the parsed object; a task written by :meth:`to_json` is the object.
+        """
         data = json.loads(definition) if isinstance(definition, str) else dict(definition)
         if "Tasks" in data:  # a {"Tasks": [...]} wrapper → the first task
             tasks = data["Tasks"]
@@ -101,8 +105,12 @@ class MigrationTask:
             target_list_relative_path=data.get("TargetListRelativePath"),
         )
 
-    def to_json(self) -> str:
-        """Serialize to the SPMT JSON task shape (round-trips through :meth:`from_json`)."""
+    def to_json(self) -> dict:
+        """The SPMT JSON task shape, as the object a task file holds.
+
+        Round-trips through :meth:`from_json`. The indentation a file is written with is the
+        writer's business, not this value's: this answers the task, not the file.
+        """
         if self.kind == SHAREPOINT:
             data: dict = {"SourcePath": self.sharepoint_source_site_url, "TargetPath": self.target_site_url}
             if not self.migrate_all:
@@ -114,7 +122,7 @@ class MigrationTask:
                 "TargetList": self.target_list,
                 "TargetListRelativePath": self.target_list_relative_path,
             }
-        return json.dumps({name: value for name, value in data.items() if value is not None}, indent=2)
+        return {name: value for name, value in data.items() if value is not None}
 
     def label(self) -> str:
         source = self.file_share_source or self.sharepoint_source_site_url or "?"
