@@ -11,7 +11,7 @@ from office365.migration.assessment.report import AssessmentReport
 from office365.runtime.limits import Limit
 
 PayloadT = TypeVar("PayloadT")
-RecordT = TypeVar("RecordT")
+RowT = TypeVar("RowT")
 
 
 @dataclass(frozen=True)
@@ -57,37 +57,37 @@ class AssessmentOptions:
         return limit
 
 
-class BaseScanner(Generic[RecordT]):
+class BaseScanner(Generic[RowT]):
     """A focused pre-migration check scoped to a container.
 
     Scanners implement a single :meth:`run` over the data the walker loads for
-    their container. ``record_type`` marks report scans (whose dataclass fields
+    their container. ``row_type`` marks report scans (whose dataclass fields
     ARE the detail-report columns); issue scanners only ``flag``. ``finalize``
     is reserved for ``SITE`` report scans that assemble a row after the walk
     settles.
     """
 
     category: str = "general"  # issue-category label (AssessmentIssue.category)
-    scan_name: str = ""  # report name for scans that emit records (e.g. "LargeSites")
+    scan_name: str = ""  # report name for scans that emit rows (e.g. "LargeSites")
 
     # Which list-items projection this scan consumes. ITEMS container scans
     # normally share the default load; a scan needing a different projection
     # (e.g. paged unique-permission items) overrides this.
     items_load: str = "default"
 
-    # Typed report row for scans that emit SMAT-style detail records. Its
+    # Typed report row for scans that emit SMAT-style detail rows. Its
     # dataclass fields ARE the report columns (SMAT headers), so ``columns``
     # and the CSV/JSON export stay trivial.
-    record_type: type[RecordT] | None = None
+    row_type: type[RowT] | None = None
 
     def __init__(self, options: AssessmentOptions | None = None) -> None:
         self.options = options or AssessmentOptions()
-        self.records: list[RecordT] = []
+        self.rows: list[RowT] = []
 
     @property
     def columns(self) -> tuple[str, ...]:
         """SMAT detail-report columns (``<ScanName>-detail.csv`` header)."""
-        fields = getattr(self.record_type, "__dataclass_fields__", None)
+        fields = getattr(self.row_type, "__dataclass_fields__", None)
         return tuple(fields) if fields else ()
 
     def flag(

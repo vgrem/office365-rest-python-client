@@ -1,8 +1,9 @@
 # 0010 — A projection is the model's row, not a class beside it
 
 Status: adopted in part. §3 is implemented (`office365/sharepoint/fields/item_schema.py`,
-`FieldLookup.lookup_list_id`, `ThrottleMonitor.to_dict` deleted); §5–§7 are the slices that
-follow, and they are the same rule applied to the rest of `migration/`.
+`FieldLookup.lookup_list_id`, `ThrottleMonitor.to_dict` deleted) and so is §7 A (the assessment
+layer's `...Record` → `...Row`); §5–§7's remaining slices follow, and they are the same rule
+applied to the rest of `migration/`.
 
 Contents
 
@@ -101,7 +102,7 @@ tests; `derive` means it is deleted and its answer comes from the model or the r
 | `Checkpoint`, `SessionTask`, `MigrationSettings` | keep | run state written to disk |
 | `IdentityEntry`, `ResolvedIdentity`, `IdentityMap`, `ContentTypeMap` | keep | the mapping a migration *makes*, not a fact it reads |
 | `ScanDefinition`, `ScanTarget`, `AssessmentOptions`, `AssessmentIssue` | keep | the assessment's own registry and findings |
-| `scanners/*Record` (9), `MailboxFolderRecord` | **rename** | a scanner emits rows; the word `Record` is the migration node's (0009). `...Row` (§7 A) |
+| `SiteScanRow` (9 subclasses), `MailboxFolderRow` | done | a scanner emits rows; the word `Record` is the migration node's (0009). Renamed in §7 A, together with `BaseScanner.rows`/`row_type` and `ScanReport.rows` |
 | `MailFolderData`, `SiteScanSummary`, `ScanReport`, `MigrationReport`, `AssessmentReport` | **derive** | summaries of rows: the report is `Report` + `count(kind, outcome)` (§7 E) |
 | `PageInfo`, `PageLibrary`, `PageHandoff`, `PageCopyReport` | **derive** | `PageRecord` (0009 §8): the library is "the pages sharing `provenance[0]`", the report is `Report` |
 | `WebBranding`, `WebBrandingReport` | **derive** | `BrandingDefinition(Record)` beside `Web`, replaying `Web`'s own `@odata` names; the report is `Report` |
@@ -168,9 +169,10 @@ Each slice is one commit, and each one's gate is the same: ruff, ruff format, py
 `pytest tests/unit tests/tooling`, both generator `--dry-run --fail-on-write` runs planning
 no change, and — where requests can change — a scripted-transport differential probe.
 
-- **A. `...Record` → `...Row`** in the assessment layer (`SiteScanRecord` and its eight
-  subclasses, `MailboxFolderRecord`, 19 references). The scan emits printed rows; a `Record`
-  is a document node.
+- **A. `...Record` → `...Row`** in the assessment layer — **done**. `SiteScanRow` and its
+  five subclasses, `LargeSitesRow`, `LockedSitesRow`, `UnsupportedSiteTemplatesRow`,
+  `MailboxFolderRow`, and the scaffolding that named them: `BaseScanner.row_type`/`.rows`,
+  `ScanReport.rows`, `RowT`. A scan emits printed rows; a `Record` is a document node.
 - **B. Pages** (0009 §8): `PageRecord` + `HomePageRecord`; delete `PageInfo`, `PageLibrary`,
   `PageHandoff`, `PageCopyReport`, `verify_page_copy`; emit a `Report`.
 - **C. `to_dict`/`from_dict` → `to_json`/`from_json`** across `migration/` and

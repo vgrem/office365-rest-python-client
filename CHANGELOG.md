@@ -199,6 +199,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **An assessment scan emits rows, and only a migration emits records.** `SiteScanRecord` and
+  the report dataclasses named after it — `CheckedOutFilesRecord`, `FileVersionsRecord`,
+  `LargeExcelFilesRecord`, `BrowserFileHandlingRecord`, `LongOneDriveUrlsRecord`,
+  `UnsupportedSiteTemplatesRecord` — are now `...Row`, and so are `LargeSitesRow`,
+  `LockedSitesRow` and `MailboxFolderRow`, which never inherited from it. The scaffolding that
+  named them follows the same word: `BaseScanner.row_type` and `.rows`, `ScanReport.rows`, the
+  `RowT` type variable. A scan prints one row per finding, and the library prints it; a
+  `Record` is the migration layer's detached node, addressable and written to a document. Two
+  meanings under one word is how a reader learns to trust neither.
+
 - **`-o wide` is a report, not a wider cell.** The licence table's last column was a comma-joined
   list, and widening only removed the ellipsis: `INTUNE_A` then printed eleven module names inside
   one cell, which the terminal wrapped into a paragraph. `-o wide` now prints the plan once and one

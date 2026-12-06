@@ -65,9 +65,9 @@ def _merge_scan_reports(combined: AssessmentReport, report: AssessmentReport) ->
     """Concatenate per-scan detail records across sites (one row per site)."""
     for name, scan in report.scan_reports.items():
         if name in combined.scan_reports:
-            combined.scan_reports[name].records.extend(scan.records)
+            combined.scan_reports[name].rows.extend(scan.rows)
         else:
-            combined.scan_reports[name] = ScanReport(name, scan.container, scan.columns, list(scan.records))
+            combined.scan_reports[name] = ScanReport(name, scan.container, scan.columns, list(scan.rows))
 
 
 if __name__ == "__main__":

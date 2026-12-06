@@ -20,7 +20,7 @@ from office365.migration.sharepoint.scanners.summary import SiteScanSummary
 
 
 @dataclass
-class LargeSitesRecord:
+class LargeSitesRow:
     """One row of the SMAT ``LargeSites-detail`` report.
 
     Field names mirror the SMAT column headers exactly; ``None`` is exported
@@ -55,10 +55,10 @@ def build_large_site_record(
     last_modified: datetime | None = None,
     hits: int | None = None,
     scan_id: str | None = None,
-) -> LargeSitesRecord:
+) -> LargeSitesRow:
     """Build a LargeSites report row (shared by the site and tenant scans)."""
     size_gb = round(size_mb / 1024, 2) if size_mb is not None else None
-    return LargeSitesRecord(
+    return LargeSitesRow(
         SiteId=site_id,
         SiteURL=site_url,
         SiteOwner=site_owner,
@@ -72,7 +72,7 @@ def build_large_site_record(
     )
 
 
-class LargeSitesScanner(BaseScanner[LargeSitesRecord]):
+class LargeSitesScanner(BaseScanner[LargeSitesRow]):
     """SITE-container scan: storage/size readiness (report ``LargeSites``).
 
     In the site-scope walker (``report_impacted_only=False``) it emits a row per
@@ -83,7 +83,7 @@ class LargeSitesScanner(BaseScanner[LargeSitesRecord]):
 
     category = "site"
     scan_name = "LargeSites"
-    record_type = LargeSitesRecord
+    row_type = LargeSitesRow
 
     def run(self, target: ScanTarget[SiteScanSummary], report: AssessmentReport) -> None:
         summary = target.entity
@@ -108,7 +108,7 @@ class LargeSitesScanner(BaseScanner[LargeSitesRecord]):
             scan_id=report.scan_id or None,
         )
         row.TotalItemCount = summary.item_count
-        self.records.append(row)
+        self.rows.append(row)
 
         if over and not summary.report_impacted_only and threshold is not None and size_gb is not None:
             self.flag(
@@ -122,4 +122,4 @@ class LargeSitesScanner(BaseScanner[LargeSitesRecord]):
 
     def finalize(self, report: AssessmentReport) -> None:
         """Largest collections first (SMAT ordering)."""
-        self.records.sort(key=lambda row: row.SizeInGB or 0, reverse=True)
+        self.rows.sort(key=lambda row: row.SizeInGB or 0, reverse=True)

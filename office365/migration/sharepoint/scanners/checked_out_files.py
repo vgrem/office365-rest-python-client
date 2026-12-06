@@ -12,11 +12,11 @@ from dataclasses import dataclass
 
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners.base import BaseScanner, ScanTarget
-from office365.migration.sharepoint.scanners.smat import SiteScanRecord, site_url
+from office365.migration.sharepoint.scanners.smat import SiteScanRow, site_url
 
 
 @dataclass
-class CheckedOutFilesRecord(SiteScanRecord):
+class CheckedOutFilesRow(SiteScanRow):
     """One row of the SMAT ``CheckedOutFiles-detail`` report."""
 
     File: str | None = None
@@ -24,15 +24,15 @@ class CheckedOutFilesRecord(SiteScanRecord):
     ScanID: str | None = None
 
 
-class CheckedOutFilesScanner(BaseScanner[CheckedOutFilesRecord]):
+class CheckedOutFilesScanner(BaseScanner[CheckedOutFilesRow]):
     """Reports checked-out files (SMAT ``CheckedOutFiles``) and warns per list."""
 
     category = "file"
     scan_name = "CheckedOutFiles"
-    record_type = CheckedOutFilesRecord
+    row_type = CheckedOutFilesRow
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
-        page: list[CheckedOutFilesRecord] = []
+        page: list[CheckedOutFilesRow] = []
         for item in target.entity:
             if not item.is_file:
                 continue
@@ -41,7 +41,7 @@ class CheckedOutFilesScanner(BaseScanner[CheckedOutFilesRecord]):
                 continue  # 0/None = not checked out
             user = file.checked_out_by_user
             page.append(
-                CheckedOutFilesRecord(
+                CheckedOutFilesRow(
                     SiteURL=site_url(target.location),
                     File=item.file_ref or "",
                     CheckedOutUser=(user.login_name or user.title) if user is not None else None,
@@ -49,7 +49,7 @@ class CheckedOutFilesScanner(BaseScanner[CheckedOutFilesRecord]):
                 )
             )
         if page:
-            self.records.extend(page)
+            self.rows.extend(page)
             self.flag(
                 report,
                 "warning",

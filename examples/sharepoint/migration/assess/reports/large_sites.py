@@ -27,7 +27,7 @@ from tests.settings import admin_site_url, client_id, password, tenant, username
 
 def write_report(output_dir: str, scan) -> str | None:
     """Write the scan's typed rows as one ``LargeSites-detail.json``."""
-    if scan is None or not scan.records:
+    if scan is None or not scan.rows:
         return None
     os.makedirs(output_dir, exist_ok=True)
     path = os.path.join(output_dir, "LargeSites-detail.json")
@@ -65,7 +65,7 @@ def main():
     scan = report.scan_reports.get("LargeSites")
     path = write_report(args.output, scan)
     if path is not None and scan is not None:
-        print(f"\n{len(scan.records)} site(s) over the {args.size_threshold:g} GB size guidance:")
+        print(f"\n{len(scan.rows)} site(s) over the {args.size_threshold:g} GB size guidance:")
         print("Report:", path)
     else:
         print(f"\nNo site collections over the {args.size_threshold:g} GB size guidance were found.")

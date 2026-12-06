@@ -47,7 +47,7 @@ ctx = ClientContext("https://contoso.sharepoint.com/sites/team").with_client_cer
 report = MigrationAssessor(ctx.web).include_permissions().assess(recursive=True).execute_query().value
 print(report.summary())  # Webs/Lists/Files/Size + blockers/warnings + ready
 print(report.to_records())  # issues as records (CSV/JSON export)
-print(report.scan_report(LargeSitesScanner).records)  # typed SMAT-style scan detail
+print(report.scan_report(LargeSitesScanner).rows)  # typed SMAT-style scan detail
 ```
 
 ### Scan reports (SMAT roadmap)

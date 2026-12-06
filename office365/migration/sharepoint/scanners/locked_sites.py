@@ -18,21 +18,21 @@ _LOCKED_STATES = {"NoAccess", "Locked"}
 
 
 @dataclass
-class LockedSitesRecord:
+class LockedSitesRow:
     """One row of the SMAT ``LockedSites-detail`` report."""
 
     URL: str | None = None
     ScanID: str | None = None
 
 
-class SiteLockedScanner(BaseScanner[LockedSitesRecord]):
+class SiteLockedScanner(BaseScanner[LockedSitesRow]):
     """SITE-container scan: reports site collections configured as No Access (locked)."""
 
     category = "site"
     scan_name = "LockedSites"
-    record_type = LockedSitesRecord
+    row_type = LockedSitesRow
 
     def run(self, target: ScanTarget[SiteScanSummary], report: AssessmentReport) -> None:
         summary = target.entity
         if summary.lock_state in _LOCKED_STATES:
-            self.records.append(LockedSitesRecord(URL=summary.site_url, ScanID=report.scan_id or None))
+            self.rows.append(LockedSitesRow(URL=summary.site_url, ScanID=report.scan_id or None))

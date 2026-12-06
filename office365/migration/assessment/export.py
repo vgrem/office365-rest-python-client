@@ -40,7 +40,7 @@ def export_scan_reports(report: AssessmentReport, output_dir: str | Path) -> lis
     """
     written: list[str] = []
     for scan in report.scan_reports.values():
-        if not scan.records:
+        if not scan.rows:
             continue
         written += write_formats(
             scan.to_records(),

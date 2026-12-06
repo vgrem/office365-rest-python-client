@@ -41,7 +41,7 @@ class MailFolderData:
 
 
 @dataclass
-class MailboxFolderRecord:
+class MailboxFolderRow:
     """One row of the ``MailFolders`` detail report (field names ARE the columns)."""
 
     FolderPath: str | None = None
@@ -50,12 +50,12 @@ class MailboxFolderRecord:
     ChildFolderCount: int | None = None
 
 
-class MailboxFolderScan(BaseScanner[MailboxFolderRecord]):
+class MailboxFolderScan(BaseScanner[MailboxFolderRow]):
     """MAIL_FOLDER-container scan: folder inventory + large-folder flags."""
 
     category = "mail"
     scan_name = "MailFolders"
-    record_type = MailboxFolderRecord
+    row_type = MailboxFolderRow
     container = ScanContainer.MAIL_FOLDER
 
     def run(self, target: ScanTarget[MailFolderData], report: AssessmentReport) -> None:
@@ -63,8 +63,8 @@ class MailboxFolderScan(BaseScanner[MailboxFolderRecord]):
         item_count = int(folder.item_count or 0)
         unread = int(folder.unread_count or 0)
         child_count = int(folder.child_count or 0)
-        self.records.append(
-            MailboxFolderRecord(
+        self.rows.append(
+            MailboxFolderRow(
                 FolderPath=folder.path,
                 ItemCount=item_count,
                 UnreadItemCount=unread,

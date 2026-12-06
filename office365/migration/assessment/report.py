@@ -15,35 +15,35 @@ from office365.runtime.client_value import ClientValue
 if TYPE_CHECKING:
     from office365.migration.assessment.scanners.base import BaseScanner
 
-RecordT = TypeVar("RecordT")
+RowT = TypeVar("RowT")
 
 
 @dataclass
-class ScanReport(Generic[RecordT]):
+class ScanReport(Generic[RowT]):
     """SMAT-style detail report produced by one scan (``<Scan>-detail.csv``).
 
-    ``records`` are typed values (each scan declares its own record type, whose
-    dataclass fields are the SMAT column headers), so the neutral records form
-    and the CSV/JSON projections are trivial.
+    ``rows`` are typed values (each scan declares its own row type, whose dataclass
+    fields are the SMAT column headers), so the neutral record form and the CSV/JSON
+    projections are trivial.
     """
 
     name: str
     container: ScanContainer
     columns: tuple[str, ...]
-    records: list[RecordT]
+    rows: list[RowT]
 
     def to_records(self) -> list[dict]:
         """Project rows to plain dicts keyed by the SMAT columns (``None`` -> ``n/a``)."""
-        rows = []
-        for record in self.records:
-            row = {}
+        projected: list[dict] = []
+        for row in self.rows:
+            values = {}
             for column in self.columns:
-                value = getattr(record, column, None)
+                value = getattr(row, column, None)
                 if isinstance(value, datetime):
                     value = value.isoformat()
-                row[column] = value if value is not None else "n/a"
-            rows.append(row)
-        return rows
+                values[column] = value if value is not None else "n/a"
+            projected.append(values)
+        return projected
 
     def to_json(self) -> str:
         """Compact JSON of the report rows."""
@@ -102,13 +102,13 @@ class AssessmentReport(ClientValue):
 
     def add_scan_report(self, scanner: "BaseScanner[Any]", container: ScanContainer) -> None:
         """Store a scan's typed detail rows (no-op when the scan produced none)."""
-        if not scanner.records:
+        if not scanner.rows:
             return
         self._scan_reports[scanner.scan_name] = ScanReport(
             name=scanner.scan_name,
             container=container,
             columns=scanner.columns,
-            records=scanner.records,
+            rows=scanner.rows,
         )
 
     def add_access_issue(self, location: str, error: Exception) -> None:
@@ -120,9 +120,9 @@ class AssessmentReport(ClientValue):
         self._ensure_finalized()
         return self._scan_reports
 
-    def scan_report(self, scanner: type["BaseScanner[RecordT]"]) -> ScanReport[RecordT]:
+    def scan_report(self, scanner: type["BaseScanner[RowT]"]) -> ScanReport[RowT]:
         """Typed access to a scan's detail report by its scanner class."""
-        return cast(ScanReport[RecordT], self.scan_reports[scanner.scan_name])
+        return cast(ScanReport[RowT], self.scan_reports[scanner.scan_name])
 
     @property
     def blockers(self) -> list[AssessmentIssue]:
@@ -149,7 +149,7 @@ class AssessmentReport(ClientValue):
         webs = "n/a" if self.webs_skipped else self.total_webs
         lists = "n/a" if self.lists_skipped else self.total_lists
         status = "ready" if self.is_ready else "blocked"
-        scans = " | ".join(f"{name}: {len(sr.records)}" for name, sr in sorted(self.scan_reports.items()))
+        scans = " | ".join(f"{name}: {len(sr.rows)}" for name, sr in sorted(self.scan_reports.items()))
         line = (
             f"Webs: {webs} | Lists: {lists} | Files: {self.total_files} | "
             f"Size: {self.total_size_gb:.2f}GB | Blockers: {len(self.blockers)} | "

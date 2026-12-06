@@ -6,44 +6,44 @@ from office365.migration.assessment.scanners.base import (
     ScanTarget,
 )
 from office365.migration.sharepoint.scanners.browser_file_handling import (
-    BrowserFileHandlingRecord,
+    BrowserFileHandlingRow,
     BrowserFileHandlingScanner,
 )
 from office365.migration.sharepoint.scanners.checked_out_files import (
-    CheckedOutFilesRecord,
+    CheckedOutFilesRow,
     CheckedOutFilesScanner,
 )
 from office365.migration.sharepoint.scanners.fields import FieldScanner
-from office365.migration.sharepoint.scanners.file_versions import FileVersionsRecord, FileVersionsScanner
+from office365.migration.sharepoint.scanners.file_versions import FileVersionsRow, FileVersionsScanner
 from office365.migration.sharepoint.scanners.files import FileScanner
-from office365.migration.sharepoint.scanners.large_excel_files import LargeExcelFilesRecord, LargeExcelFilesScanner
+from office365.migration.sharepoint.scanners.large_excel_files import LargeExcelFilesRow, LargeExcelFilesScanner
 from office365.migration.sharepoint.scanners.large_sites import LargeSitesScanner
 from office365.migration.sharepoint.scanners.locked_sites import SiteLockedScanner
-from office365.migration.sharepoint.scanners.long_onedrive_urls import LongOneDriveUrlsRecord, LongOneDriveUrlsScanner
+from office365.migration.sharepoint.scanners.long_onedrive_urls import LongOneDriveUrlsRow, LongOneDriveUrlsScanner
 from office365.migration.sharepoint.scanners.paths import PathScanner
 from office365.migration.sharepoint.scanners.permissions import PermissionScanner
 from office365.migration.sharepoint.scanners.summary import SiteScanSummary
 from office365.migration.sharepoint.scanners.thicket_folders import ThicketFolderScanner
 from office365.migration.sharepoint.scanners.unsupported_site_templates import (
-    UnsupportedSiteTemplatesRecord,
+    UnsupportedSiteTemplatesRow,
     UnsupportedSiteTemplatesScanner,
 )
 
 __all__ = [
     "AssessmentOptions",
     "BaseScanner",
-    "BrowserFileHandlingRecord",
+    "BrowserFileHandlingRow",
     "BrowserFileHandlingScanner",
-    "CheckedOutFilesRecord",
+    "CheckedOutFilesRow",
     "CheckedOutFilesScanner",
     "FieldScanner",
     "FileScanner",
-    "FileVersionsRecord",
+    "FileVersionsRow",
     "FileVersionsScanner",
-    "LargeExcelFilesRecord",
+    "LargeExcelFilesRow",
     "LargeExcelFilesScanner",
     "LargeSitesScanner",
-    "LongOneDriveUrlsRecord",
+    "LongOneDriveUrlsRow",
     "LongOneDriveUrlsScanner",
     "PathScanner",
     "PermissionScanner",
@@ -51,6 +51,6 @@ __all__ = [
     "SiteLockedScanner",
     "SiteScanSummary",
     "ThicketFolderScanner",
-    "UnsupportedSiteTemplatesRecord",
+    "UnsupportedSiteTemplatesRow",
     "UnsupportedSiteTemplatesScanner",
 ]

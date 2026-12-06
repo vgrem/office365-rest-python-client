@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners.base import BaseScanner, ScanTarget
-from office365.migration.sharepoint.scanners.smat import SiteScanRecord, file_extension, site_url
+from office365.migration.sharepoint.scanners.smat import SiteScanRow, file_extension, site_url
 
 #: Excel workbook extensions included in the report.
 EXCEL_EXTENSIONS = frozenset({".xlsx", ".xls", ".xlsm", ".xlsb"})
@@ -21,7 +21,7 @@ _MB = 1024 * 1024
 
 
 @dataclass
-class LargeExcelFilesRecord(SiteScanRecord):
+class LargeExcelFilesRow(SiteScanRow):
     """One row of the SMAT ``LargeExcelFiles-detail`` report."""
 
     File: str | None = None
@@ -29,12 +29,12 @@ class LargeExcelFilesRecord(SiteScanRecord):
     ScanID: str | None = None
 
 
-class LargeExcelFilesScanner(BaseScanner[LargeExcelFilesRecord]):
+class LargeExcelFilesScanner(BaseScanner[LargeExcelFilesRow]):
     """Reports Excel workbooks over the browser-open limit (SMAT ``LargeExcelFiles``)."""
 
     category = "file"
     scan_name = "LargeExcelFiles"
-    record_type = LargeExcelFilesRecord
+    row_type = LargeExcelFilesRow
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
         limit = self.options.limit("large_excel_bytes")
@@ -47,8 +47,8 @@ class LargeExcelFilesScanner(BaseScanner[LargeExcelFilesRecord]):
             size = item.file.length or 0
             if size <= limit.value:
                 continue
-            self.records.append(
-                LargeExcelFilesRecord(
+            self.rows.append(
+                LargeExcelFilesRow(
                     SiteURL=location,
                     File=item.file_ref or "",
                     FileSizeinMB=round(size / _MB, 2),

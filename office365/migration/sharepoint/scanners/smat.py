@@ -1,7 +1,7 @@
 """Shared SMAT detail-report scaffolding.
 
 Every SMAT ``<Scan>-detail.csv`` starts with the same site-collection context
-columns (``SiteId … DaysOfUsageData``). :class:`SiteScanRecord` declares that
+columns (``SiteId … DaysOfUsageData``). :class:`SiteScanRow` declares that
 prefix once; each report scan subclasses it and appends its own columns (the
 dataclass fields ARE the report columns, base-first).
 """
@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-__all__ = ["SiteScanRecord", "file_extension", "site_url"]
+__all__ = ["SiteScanRow", "file_extension", "site_url"]
 
 
 @dataclass
-class SiteScanRecord:
+class SiteScanRow:
     """The SMAT detail-report site-collection column prefix.
 
     ``None`` renders as ``n/a`` (the report convention for unavailable data);

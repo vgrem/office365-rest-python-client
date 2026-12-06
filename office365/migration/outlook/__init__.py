@@ -51,7 +51,7 @@ from office365.migration.outlook.models import (
     mime_digest,
 )
 from office365.migration.outlook.registry import OUTLOOK_SCANS, outlook_scan_pairs
-from office365.migration.outlook.scanner import MailboxFolderRecord, MailboxFolderScan, MailFolderData, OutlookOptions
+from office365.migration.outlook.scanner import MailboxFolderRow, MailboxFolderScan, MailFolderData, OutlookOptions
 
 __all__ = [
     "CONTACT_COLUMNS",
@@ -79,7 +79,7 @@ __all__ = [
     "MailFolderSource",
     "MailImportOptions",
     "MailboxAssessor",
-    "MailboxFolderRecord",
+    "MailboxFolderRow",
     "MailboxFolderScan",
     "MailFolderTarget",
     "MessageRecord",

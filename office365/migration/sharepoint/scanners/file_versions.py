@@ -17,11 +17,11 @@ from dataclasses import dataclass
 
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners.base import BaseScanner, ScanTarget
-from office365.migration.sharepoint.scanners.smat import SiteScanRecord, site_url
+from office365.migration.sharepoint.scanners.smat import SiteScanRow, site_url
 
 
 @dataclass
-class FileVersionsRecord(SiteScanRecord):
+class FileVersionsRow(SiteScanRow):
     """One row of the SMAT ``FileVersions-detail`` report."""
 
     VersionCount: int | None = None
@@ -29,12 +29,12 @@ class FileVersionsRecord(SiteScanRecord):
     ScanID: str | None = None
 
 
-class FileVersionsScanner(BaseScanner[FileVersionsRecord]):
+class FileVersionsScanner(BaseScanner[FileVersionsRow]):
     """Reports files that have version history (SMAT ``FileVersions``)."""
 
     category = "file"
     scan_name = "FileVersions"
-    record_type = FileVersionsRecord
+    row_type = FileVersionsRow
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
         location = site_url(target.location)
@@ -46,8 +46,8 @@ class FileVersionsScanner(BaseScanner[FileVersionsRecord]):
             minor = file.minor_version or 0
             if major <= 1 and minor == 0:
                 continue  # only the current version — no history
-            self.records.append(
-                FileVersionsRecord(
+            self.rows.append(
+                FileVersionsRow(
                     SiteURL=location,
                     VersionCount=major + minor,
                     File=item.file_ref or "",

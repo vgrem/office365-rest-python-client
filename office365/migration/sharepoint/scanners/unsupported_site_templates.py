@@ -61,7 +61,7 @@ _UNSUPPORTED_TEMPLATES = frozenset(
 
 
 @dataclass
-class UnsupportedSiteTemplatesRecord:
+class UnsupportedSiteTemplatesRow:
     """One row of the SMAT ``UnsupportedSiteTemplates-detail`` report."""
 
     URL: str | None = None
@@ -69,20 +69,20 @@ class UnsupportedSiteTemplatesRecord:
     ScanID: str | None = None
 
 
-class UnsupportedSiteTemplatesScanner(BaseScanner[UnsupportedSiteTemplatesRecord]):
+class UnsupportedSiteTemplatesScanner(BaseScanner[UnsupportedSiteTemplatesRow]):
     """SITE-container scan: reports legacy site templates with no Microsoft 365 equivalent."""
 
     category = "site"
     scan_name = "UnsupportedSiteTemplates"
-    record_type = UnsupportedSiteTemplatesRecord
+    row_type = UnsupportedSiteTemplatesRow
 
     def run(self, target: ScanTarget[SiteScanSummary], report: AssessmentReport) -> None:
         summary = target.entity
         template = summary.web_template
         if not template or template.split("#", 1)[0].upper() not in _UNSUPPORTED_TEMPLATES:
             return
-        self.records.append(
-            UnsupportedSiteTemplatesRecord(
+        self.rows.append(
+            UnsupportedSiteTemplatesRow(
                 URL=summary.site_url,
                 Template=template,
                 ScanID=report.scan_id or None,

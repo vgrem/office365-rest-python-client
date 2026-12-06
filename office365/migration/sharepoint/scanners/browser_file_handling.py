@@ -12,14 +12,14 @@ from datetime import datetime
 
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners.base import BaseScanner, ScanTarget
-from office365.migration.sharepoint.scanners.smat import SiteScanRecord, file_extension, site_url
+from office365.migration.sharepoint.scanners.smat import SiteScanRow, file_extension, site_url
 
 #: Extensions affected by the Strict browser file handling change.
 HTML_EXTENSIONS = frozenset({".htm", ".html"})
 
 
 @dataclass
-class BrowserFileHandlingRecord(SiteScanRecord):
+class BrowserFileHandlingRow(SiteScanRow):
     """One row of the SMAT ``BrowserFileHandling-detail`` report."""
 
     File: str | None = None
@@ -29,12 +29,12 @@ class BrowserFileHandlingRecord(SiteScanRecord):
     ScanID: str | None = None
 
 
-class BrowserFileHandlingScanner(BaseScanner[BrowserFileHandlingRecord]):
+class BrowserFileHandlingScanner(BaseScanner[BrowserFileHandlingRow]):
     """Reports ``.htm``/``.html`` files affected by Strict browser handling."""
 
     category = "file"
     scan_name = "BrowserFileHandling"
-    record_type = BrowserFileHandlingRecord
+    row_type = BrowserFileHandlingRow
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
         location = site_url(target.location)
@@ -45,8 +45,8 @@ class BrowserFileHandlingScanner(BaseScanner[BrowserFileHandlingRecord]):
                 continue
             file = item.file
             modified_by = file.modified_by
-            self.records.append(
-                BrowserFileHandlingRecord(
+            self.rows.append(
+                BrowserFileHandlingRow(
                     SiteURL=location,
                     File=item.file_ref or "",
                     TimeCreated=file.time_created,

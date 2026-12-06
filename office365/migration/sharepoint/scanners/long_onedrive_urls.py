@@ -13,11 +13,11 @@ from urllib.parse import urlsplit
 
 from office365.migration.assessment.report import AssessmentReport
 from office365.migration.assessment.scanners.base import BaseScanner, ScanTarget
-from office365.migration.sharepoint.scanners.smat import SiteScanRecord, site_url
+from office365.migration.sharepoint.scanners.smat import SiteScanRow, site_url
 
 
 @dataclass
-class LongOneDriveUrlsRecord(SiteScanRecord):
+class LongOneDriveUrlsRow(SiteScanRow):
     """One row of the SMAT ``LongOneDriveUrls-detail`` report."""
 
     File: str | None = None
@@ -25,12 +25,12 @@ class LongOneDriveUrlsRecord(SiteScanRecord):
     ScanID: str | None = None
 
 
-class LongOneDriveUrlsScanner(BaseScanner[LongOneDriveUrlsRecord]):
+class LongOneDriveUrlsScanner(BaseScanner[LongOneDriveUrlsRow]):
     """Reports files whose full URL is over the OneDrive sync limit (SMAT ``LongOneDriveUrls``)."""
 
     category = "file"
     scan_name = "LongOneDriveUrls"
-    record_type = LongOneDriveUrlsRecord
+    row_type = LongOneDriveUrlsRow
 
     def run(self, target: ScanTarget, report: AssessmentReport) -> None:
         limit = self.options.limit("long_onedrive_url")
@@ -42,8 +42,8 @@ class LongOneDriveUrlsScanner(BaseScanner[LongOneDriveUrlsRecord]):
             url = f"{origin}{path}"
             if len(url) <= limit.value:
                 continue
-            self.records.append(
-                LongOneDriveUrlsRecord(
+            self.rows.append(
+                LongOneDriveUrlsRow(
                     SiteURL=location,
                     File=path,
                     UrlLength=len(url),
