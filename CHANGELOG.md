@@ -199,6 +199,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The licence index is read by `from_json`.** `office365.licensing.report.of(document)` is
+  `from_json(document)`. `of` stays where it indexes what it is handed and reaches no service
+  (`TypeSchema.of`, `ItemSchema.of`, `Catalog.of`); a function that parses a document answers
+  to the direction it parses.
+
 - **An assessment scan emits rows, and only a migration emits records.** `SiteScanRecord` and
   the report dataclasses named after it — `CheckedOutFilesRecord`, `FileVersionsRecord`,
   `LargeExcelFilesRecord`, `BrowserFileHandlingRecord`, `LongOneDriveUrlsRecord`,

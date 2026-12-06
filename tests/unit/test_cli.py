@@ -31,7 +31,7 @@ from office365 import cli, completion
 from office365.cli import _feed, _following, _keyed, _rows, _walk
 from office365.directory.users.user import User
 from office365.graph_client import GraphClient
-from office365.licensing.report import NO, UNKNOWN, YES, area_of, headline, of, products, rows
+from office365.licensing.report import NO, UNKNOWN, YES, area_of, from_json, headline, products, rows
 from office365.migration.offline import offline_context
 from office365.permissions.declaration import TENANT, USER
 from office365.routing import _links, chain, route
@@ -334,7 +334,7 @@ DOCTOR = textwrap.dedent(
     """
     import contextlib, io, json, sys
     from office365.cli import main
-    from office365.licensing.report import of  # noqa: F401 - the doctor's own vocabulary
+    from office365.licensing.report import from_json  # noqa: F401 - the doctor's own vocabulary
 
     before = set(sys.modules)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -638,14 +638,14 @@ def test_a_plan_is_one_licence_over_the_areas_that_declare_it() -> None:
     assert area_of("office365.intune.devices.management.managed.device:ManagedDevice") == "intune.devices"
     assert area_of("office365.directory.policies.conditional_access:Policy") == "directory.policies"
 
-    found = [item for item in of(DOCUMENT) if item.plans == ("INTUNE_A",)][0]
+    found = [item for item in from_json(DOCUMENT) if item.plans == ("INTUNE_A",)][0]
     assert [family.name for family in found.families] == ["intune.devices", "intune.policies"]
     assert [family.nouns for family in found.families] == [2, 1]
     assert found.nouns == sum(family.nouns for family in found.families)  # no noun counted twice
     # The same plan is a different claim when the caller's own seat has to hold it,
     # and the plan that opens the most words leads.
-    assert [item.seat for item in of(DOCUMENT)] == [TENANT, USER]
-    assert [item.name for item in of(DOCUMENT)] == ["INTUNE_A", "AAD_PREMIUM_P2"]
+    assert [item.seat for item in from_json(DOCUMENT)] == [TENANT, USER]
+    assert [item.name for item in from_json(DOCUMENT)] == ["INTUNE_A", "AAD_PREMIUM_P2"]
 
 
 def _answers(found):
@@ -655,11 +655,14 @@ def _answers(found):
 
 def test_a_seat_is_answered_from_the_read_that_owns_it() -> None:
     # A tenant seat is held by what the subscriptions provision; a user seat by the caller's own.
-    assert _answers(rows(of(DOCUMENT), held=["INTUNE_A", "AAD_PREMIUM_P2"], mine=["TEAMS1"])) == {TENANT: YES, USER: NO}
-    assert _answers(rows(of(DOCUMENT), held=["TEAMS1"], mine=["AAD_PREMIUM_P2"])) == {TENANT: NO, USER: YES}
+    assert _answers(rows(from_json(DOCUMENT), held=["INTUNE_A", "AAD_PREMIUM_P2"], mine=["TEAMS1"])) == {
+        TENANT: YES,
+        USER: NO,
+    }
+    assert _answers(rows(from_json(DOCUMENT), held=["TEAMS1"], mine=["AAD_PREMIUM_P2"])) == {TENANT: NO, USER: YES}
     # A token without ``User.Read.All`` cannot answer, and must not accuse the tenant.
-    assert _answers(rows(of(DOCUMENT), held=["INTUNE_A"], mine=None)) == {TENANT: YES, USER: UNKNOWN}
-    assert [row["held"] for row in rows(of(DOCUMENT), held=["INTUNE_A"], mine=None)] == [YES, UNKNOWN]
+    assert _answers(rows(from_json(DOCUMENT), held=["INTUNE_A"], mine=None)) == {TENANT: YES, USER: UNKNOWN}
+    assert [row["held"] for row in rows(from_json(DOCUMENT), held=["INTUNE_A"], mine=None)] == [YES, UNKNOWN]
 
 
 def test_a_product_counts_its_words_and_those_that_name_a_licence() -> None:
@@ -670,19 +673,19 @@ def test_a_product_counts_its_words_and_those_that_name_a_licence() -> None:
 
 
 def test_the_headline_is_a_verdict_not_a_count() -> None:
-    assert headline(rows(of(DOCUMENT), held=["INTUNE_A"], mine=None), "contoso.onmicrosoft.com") == (
+    assert headline(rows(from_json(DOCUMENT), held=["INTUNE_A"], mine=None), "contoso.onmicrosoft.com") == (
         "contoso.onmicrosoft.com: holds 1 of 2 licences a command names; 1 could not be read"
     )
-    assert headline(rows(of(DOCUMENT), held=["INTUNE_A"], mine=[])) == (
+    assert headline(rows(from_json(DOCUMENT), held=["INTUNE_A"], mine=[])) == (
         "holds 1 of 2 licences a command names; missing AAD_PREMIUM_P2"
     )
-    both = rows(of(DOCUMENT), held=["INTUNE_A", "AAD_PREMIUM_P2"], mine=["AAD_PREMIUM_P2"])
+    both = rows(from_json(DOCUMENT), held=["INTUNE_A", "AAD_PREMIUM_P2"], mine=["AAD_PREMIUM_P2"])
     assert headline(both) == "holds all 2 licences a command names"
 
 
 def test_the_licence_table_counts_areas_and_wide_prints_them_as_lines() -> None:
     """Eleven module names in a 48-column cell come out as `intune.…`; `2` says more."""
-    counted = rows(of(DOCUMENT), frozenset({"INTUNE_A"}), frozenset())
+    counted = rows(from_json(DOCUMENT), frozenset({"INTUNE_A"}), frozenset())
     printed = cli._licence_table(counted, wide=False)
     assert "AREAS" in printed and "\u2026" not in printed
     assert [record["areas"] for record in counted] == [2, 1]
@@ -693,5 +696,5 @@ def test_the_licence_table_counts_areas_and_wide_prints_them_as_lines() -> None:
     assert printed.count("INTUNE_A") == 1 and "(2)" not in printed
 
     # Under *holds all 4*, HELD is a header over nothing.
-    every = rows(of(DOCUMENT), frozenset({"INTUNE_A", "AAD_PREMIUM_P2"}), frozenset({"AAD_PREMIUM_P2"}))
+    every = rows(from_json(DOCUMENT), frozenset({"INTUNE_A", "AAD_PREMIUM_P2"}), frozenset({"AAD_PREMIUM_P2"}))
     assert "HELD" not in cli._licence_table(every, wide=False)

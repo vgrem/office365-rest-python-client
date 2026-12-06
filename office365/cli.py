@@ -648,7 +648,7 @@ def licences(argv: "list[str]") -> int:
     the vocabulary here is the declaration's rather than a list kept beside it - a stamp added to
     a type shows up in this table once the index is re-rendered, and nothing else changes.
     """
-    from office365.licensing.report import COUNTED_COLUMNS, headline, of, rows
+    from office365.licensing.report import COUNTED_COLUMNS, from_json, headline, rows
     from office365.runtime.client_request_exception import ClientRequestException
     from office365.runtime.render import render
 
@@ -657,7 +657,7 @@ def licences(argv: "list[str]") -> int:
     )
     parser.add_argument("-o", "--output", choices=LICENCE_FORMATS, default="table", help="what to print")
     args = parser.parse_args(argv)
-    declared = of(json.loads(INDEX.read_text("utf-8")))
+    declared = from_json(json.loads(INDEX.read_text("utf-8")))
     if not declared:
         print("no type in this library declares a licence")
         return 0
@@ -868,12 +868,12 @@ def _doctor_environment(output: str) -> int:
     machine with no session still learns how many words each product opens and how many of them
     name a licence at all.
     """
-    from office365.licensing.report import PRODUCT_COLUMNS, headline, of, products, rows
+    from office365.licensing.report import PRODUCT_COLUMNS, from_json, headline, products, rows
     from office365.runtime.render import render
 
     wide = output == "wide"
     document = json.loads(INDEX.read_text("utf-8"))
-    declared = of(document)
+    declared = from_json(document)
     sessions = _load()
     facts = _tenant_facts()
     tenant, held, assigned, roles = facts.tenant, facts.held, facts.assigned, facts.roles

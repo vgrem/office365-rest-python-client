@@ -111,7 +111,7 @@ class Licence:
         return sum(family.nouns for family in self.families)
 
 
-def of(document: Mapping[str, Any]) -> tuple[Licence, ...]:
+def from_json(document: Mapping[str, Any]) -> tuple[Licence, ...]:
     """The licences the index names, the one that opens the most words first.
 
     A licence is keyed by its plans *and* its seat: the same plan is a different claim when one
@@ -161,7 +161,7 @@ def rows(licences: Iterable[Licence], held: Iterable[str], mine: Iterable[str] |
         }
         for licence in licences
     ]
-    # What the tenant can use comes first; a sort that is stable on ``of()``'s order, so the
+    # What the tenant can use comes first; a sort that is stable on ``from_json()``'s order, so the
     # licence opening the most words still leads inside each half.
     records.sort(key=lambda record: record["held"] != YES)
     return records
