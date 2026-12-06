@@ -52,7 +52,7 @@ from office365.security.triggertypes.collection import RetentionEventTypeCollect
 from office365.sharepoint.contenttypes.content_type import is_custom_content_type_id
 from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.field import CHOICE_FIELD_TYPES, Field
-from office365.sharepoint.fields.item_schema import ItemSchema, TaxonomyColumn
+from office365.sharepoint.fields.item_schema import ItemSchema
 from office365.sharepoint.fields.lookup import FieldLookup
 from office365.sharepoint.fields.schema import FieldSchema
 from office365.sharepoint.files.system_object_type import FileSystemObjectType
@@ -511,7 +511,11 @@ def test_a_specific_kind_wins_over_the_broader_one() -> None:
 
 def test_a_list_s_columns_are_joined_once_from_its_field_rows() -> None:
     """What a caller writing a value has to know: the name it travels under, what it holds,
-    whether it holds many, and -- for a lookup or a term -- what resolving it again costs."""
+    whether it holds many, and -- for a lookup or a term -- what resolving it again costs.
+
+    The entry *is* the row the join was built from: a narrower class beside it would restate
+    the same facts under a second spelling.
+    """
     client, no_list, topics, note = _columns(
         {"InternalName": "Client", "FieldTypeKind": 7, "TypeAsString": "Lookup", "LookupList": f"{{{_LIST_ID}}}"},
         {"InternalName": "NoList", "FieldTypeKind": 7, "TypeAsString": "Lookup", "LookupList": "not-a-guid"},
@@ -527,7 +531,12 @@ def test_a_list_s_columns_are_joined_once_from_its_field_rows() -> None:
     schema = ItemSchema.of([client, no_list, topics, note])
     assert list(schema) == ["Client", "NoList", "Topics", "Topics_0"]
     assert schema.lookup_targets(multi=False) == {"Client": _LIST_ID}  # ``NoList`` names no list
-    assert schema["Topics"] == TaxonomyColumn("Topics", ColumnKind.TAXONOMY, False, "Topics_0")
+    assert schema["Topics"] is topics
+    assert schema["Topics"].kind is ColumnKind.TAXONOMY
+    assert schema["Topics"].is_multi_valued is False
+    assert schema["Topics"].text_field_name == "Topics_0"
+    assert schema.terms() == [topics]  # a term is a lookup by class and a term by kind
+    assert [column.internal_name for column in schema.lookups()] == ["Client", "NoList"]
 
 
 # --- what a column's schema says ------------------------------------------------------

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Breaking changes
 
+- **A list's `ItemSchema` answers with the field rows, not a copy of three of their facts.**
+  `Column`, `LookupColumn` and `TaxonomyColumn` are gone, and `ItemSchema.of_type` with them:
+  the entry is the `Field` the join was built from, which already answers its own
+  `internal_name`, `kind` and `is_multi_valued`, and a lookup or a term answers the fact of its
+  own class. `schema["Topics"].text_field_name` replaces `TaxonomyColumn.text_field`, and the
+  two questions the copy existed to name are methods — `schema.lookups()` and `schema.terms()`,
+  which state the class/kind pairing once instead of leaving it to `isinstance`. "The list a
+  lookup points at, spelled one way" moved to the model, as `FieldLookup.lookup_list_id`;
+  `LookupList` arrives bare or in braces and in either case, and normalizing it at each call
+  site was why `target` and `lookup_list` could disagree.
+
+- **`ThrottleMonitor.to_dict()` is gone.** It was an alias of `snapshot()` with no callers —
+  a second name for one answer.
+
 - **A checkpoint is keyed by the item's source identity.** `Checkpoint.items` was keyed by
   `dest_path`, so a resume could address a different key for the same work: a `RENAME`
   conflict policy, or a different target root, re-drove items that were already written. It is

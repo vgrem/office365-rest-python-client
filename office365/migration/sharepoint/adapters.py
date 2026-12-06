@@ -43,7 +43,7 @@ from office365.sharepoint.exceptions import SPFieldValidationException
 from office365.sharepoint.fields.builtin_field_name import SYSTEM_FIELD_NAMES
 from office365.sharepoint.fields.column_kind import ColumnKind
 from office365.sharepoint.fields.field import Field
-from office365.sharepoint.fields.item_schema import Column, ItemSchema, LookupColumn, TaxonomyColumn
+from office365.sharepoint.fields.item_schema import ItemSchema
 from office365.sharepoint.listitems.listitem import ListItem
 from office365.sharepoint.listitems.moderation_status import SPModerationStatusType
 from office365.sharepoint.lists.definition import ListDefinition
@@ -222,7 +222,7 @@ def _login_name(value: object) -> str | None:
 
 def _map_cell(
     record: dict,
-    column: Column,
+    column: Field,
     resolve: Callable[[Any], Any],
     keyed: Callable[[object], Any],
     *,
@@ -234,15 +234,20 @@ def _map_cell(
     A Lookup holds an item id and a Person a login name, and each travels in a cell that
     is a scalar for a single-value column and a list for a multi-value one. The walk is
     the same for both: read the cell as values, ask ``keyed`` what identifies each, and
-    write the answer back in the shape ``column.multi`` declares. A value this kind does
-    not recognise is not the walk's to translate: on a single-value cell it is left as the
-    source recorded it, and inside a list it is dropped, because a list is positional and
-    the element was never a value of this column -- unless ``keep`` says this direction
-    only reads, where every value the target returned is kept so the two sides compare.
-    A value that *is* one of the kind's but has no counterpart on the target is dropped --
-    and reported once, by the caller's ``report`` -- unless ``keep`` says the same.
+    write the answer back in the shape :attr:`Field.is_multi_valued` declares. A value this
+    kind does not recognise is not the walk's to translate: on a single-value cell it is
+    left as the source recorded it, and inside a list it is dropped, because a list is
+    positional and the element was never a value of this column -- unless ``keep`` says
+    this direction only reads, where every value the target returned is kept so the two
+    sides compare. A value that *is* one of the kind's but has no counterpart on the target
+    is dropped -- and reported once, by the caller's ``report`` -- unless ``keep`` says the
+    same.
     """
-    key = ListItem.value_column(column.name)
+    name = column.internal_name
+    if not name:
+        return
+    multi = column.is_multi_valued is True
+    key = ListItem.value_column(name)
     values = values_of(record.get(key))
     if not values:
         return
@@ -252,7 +257,7 @@ def _map_cell(
         if lookup is None:
             # An element the kind does not recognise is dropped from a list this walk is
             # rewriting (a list is positional); everywhere else it is left as it stands.
-            if keep or not column.multi:
+            if keep or not multi:
                 mapped.append(value)
             continue
         target = resolve(lookup)
@@ -261,8 +266,8 @@ def _map_cell(
         elif keep:
             mapped.append(value)
         elif report is not None:
-            report(column.name, lookup)
-    if column.multi:
+            report(name, lookup)
+    if multi:
         if mapped:
             record[key] = mapped
         else:
@@ -1630,7 +1635,11 @@ class SharePointListTarget(DataTarget):
         return ItemSchema.of(field for field in fields if field.internal_name not in _PERSON_EXCLUDED)
 
     def _taxonomy_columns(self) -> dict[str, tuple[bool, str | None]]:
-        return {column.name: (column.multi, column.text_field) for column in self._schema().of_type(TaxonomyColumn)}
+        return {
+            column.internal_name: (column.is_multi_valued is True, column.text_field_name)
+            for column in self._schema().terms()
+            if column.internal_name
+        }
 
     def _multi_choice_columns(self) -> set[str]:
         return self._schema().names_of(ColumnKind.MULTI_CHOICE, multi=True)
@@ -1678,10 +1687,10 @@ class SharePointListTarget(DataTarget):
         a value with no counterpart is dropped and reported rather than written as an id
         that names nothing there.
         """
-        for column in self._schema().of_type(LookupColumn):
-            if not column.target:
+        for column in self._schema().lookups():
+            if not column.lookup_list_id:
                 continue
-            forward, _ = self._lookup_index(column.target)
+            forward, _ = self._lookup_index(column.lookup_list_id)
             for record in records:
                 _map_cell(record, column, forward.get, parse_int, report=self._report_unresolved_lookup)
 
@@ -1782,10 +1791,10 @@ class SharePointListTarget(DataTarget):
         the target id. Mapping the latter back lets the content spot-check compare
         the two like for like instead of reporting a false mismatch.
         """
-        for column in self._schema().of_type(LookupColumn):
-            if not column.target:
+        for column in self._schema().lookups():
+            if not column.lookup_list_id:
                 continue
-            _, backward = self._lookup_index(column.target)
+            _, backward = self._lookup_index(column.lookup_list_id)
             _map_cell(properties, column, backward.get, parse_int, keep=True)
 
     def _canonicalize_users(self, properties: dict) -> None:
@@ -1936,7 +1945,7 @@ class SharePointListTarget(DataTarget):
         extra.update(note for _, note in self._taxonomy_columns().values() if note)
         # The target derives its own ``<name>StringId`` companion; it is not part of
         # the source's canonical content.
-        extra.update(ListItem.string_value_column(column.name) for column in self._schema().of_kind(ColumnKind.USER))
+        extra.update(ListItem.string_value_column(name) for name in self._schema().names_of(ColumnKind.USER))
         return _content_checksum(properties, frozenset(extra))
 
     def _attachment_checksum(self, item: MigrationItem) -> str:

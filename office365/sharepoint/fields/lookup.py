@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from office365.runtime.converters.scalars import normalize_guid
 from office365.runtime.types.collections import StringCollection
 from office365.runtime.types.odata_property import odata
 from office365.sharepoint.fields.field import Field
@@ -44,6 +45,16 @@ class FieldLookup(Field):
         """Sets a value that specifies the list identifier of the list that contains the field to use as
         the lookup values."""
         self.set_property("LookupList", val, True)
+
+    @property
+    def lookup_list_id(self) -> Optional[str]:
+        """The referenced list's id in its canonical spelling, or ``None`` when it names none.
+
+        :attr:`lookup_list` arrives bare or in braces and in either case, so two ids naming the
+        same list compare equal only once normalized -- which is the question a caller remapping
+        a value into that list actually asks.
+        """
+        return normalize_guid(self.lookup_list)
 
     @odata(name="PrimaryFieldId")
     @property

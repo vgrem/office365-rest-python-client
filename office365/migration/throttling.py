@@ -188,10 +188,6 @@ class ThrottleMonitor:
                 "by_status": {str(code): count for code, count in sorted(self._by_status.items())},
             }
 
-    def to_dict(self) -> dict:
-        """Alias of :meth:`snapshot` for report/evidence-pack composition."""
-        return self.snapshot()
-
     def summary(self) -> str:
         """One line a human or a log event can carry, or ``""`` when never throttled."""
         with self._lock:
