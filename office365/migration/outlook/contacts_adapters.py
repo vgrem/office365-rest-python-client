@@ -256,7 +256,7 @@ class ContactTarget(DataTarget):
         # Read a fresh object through the folder the contact lives in: re-loading the
         # created one *appends* to its collection-valued properties (``emailAddresses``,
         # the phone lists, ``categories``), so the digest would see every list twice.
-        read = folder.contacts[contact.id].select(list(ContactRecord.columns)).get().execute_query()
+        read = folder.contacts[contact.id].select(ContactRecord.columns).get().execute_query()
         return ContactRecord.extract(read).digest(self._options)
 
     def commit(self, options: Any = None) -> None:  # noqa: ARG002 — runner hook signature

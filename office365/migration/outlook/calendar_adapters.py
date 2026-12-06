@@ -277,7 +277,7 @@ class CalendarTarget(DataTarget):
         if event is None or not event.id:
             return ""
         read = self._calendar.events[event.id]
-        read.select(list(EventRecord.columns)).get()
+        read.select(EventRecord.columns).get()
         zone = ((item.metadata or {}).get("start") or {}).get("timeZone")
         if zone:
             read.before_execute(_prefer_zone(zone))
