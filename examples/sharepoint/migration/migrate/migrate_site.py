@@ -118,7 +118,7 @@ from office365.migration.sharepoint.pages import (
     capture_site_pages,
     is_page_library,
 )
-from office365.migration.sharepoint.resolvers import LIST_SCOPE_SELECT, is_migrated_as_items
+from office365.migration.sharepoint.plan import LIST_SCOPE_SELECT, is_migrated_as_items
 from office365.migration.tasks import MigrationTask
 from office365.runtime.http.throttling import RateLimiter
 from office365.sharepoint.client_context import ClientContext

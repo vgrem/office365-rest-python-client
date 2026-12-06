@@ -24,7 +24,7 @@ import argparse
 import sys
 
 from office365.migration.sharepoint import verify_list_structure
-from office365.migration.sharepoint.resolvers import LIST_SCOPE_SELECT, is_migrated_as_items
+from office365.migration.sharepoint.plan import LIST_SCOPE_SELECT, is_migrated_as_items
 from office365.sharepoint.client_context import ClientContext
 from tests.settings import cert_path, cert_thumbprint, client_id, site_url, tenant
 
