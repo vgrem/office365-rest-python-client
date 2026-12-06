@@ -2,23 +2,26 @@
 
 Reuses the shared assessment model (containers, scans, reports, export); the
 product-specific parts are the mailbox walker (:class:`MailboxAssessor`) with its
-scanners (e.g. the ``MailFolders`` folder inventory), and the adapters that move a
-mailbox through a portable EML tree: :class:`MailFolderSource` ->
-:class:`MailExportTarget` on the way out, :class:`EmlTreeSource` ->
-:class:`MailboxTarget` on the way back in. A calendar does the same with an ICS
-sidecar tree: :class:`CalendarSource` -> :class:`IcsExportTarget`, and
-:class:`IcsTreeSource` -> :class:`CalendarTarget`. Contacts do the same with a vCard
-sidecar tree: :class:`ContactSource` -> :class:`VcfExportTarget`, and
-:class:`VcfTreeSource` -> :class:`ContactTarget`.
+scanners (e.g. the ``MailFolders`` folder inventory), and the adapters.
+
+An adapter is named by what it talks to and which way the data flows: ``Source``
+reads and ``Target`` writes, as everywhere else in the migration layer. A live service
+is named by the family it belongs to -- :class:`MailFolderSource`,
+:class:`CalendarSource`, :class:`ContactSource` -- and a portable tree is named by the
+artefact it holds, with ``Tree`` saying it is that tree: :class:`EmlTreeSource`,
+:class:`IcsTreeSource`, :class:`VcfTreeSource`. So an export is
+:class:`MailFolderSource` -> :class:`EmlTreeTarget` and the import back into a mailbox
+is :class:`EmlTreeSource` -> :class:`MailFolderTarget`; calendar and contacts differ only
+in the artefact.
 """
 
-from office365.migration.outlook.adapters import MANIFEST_NAME, MailExportTarget, MailFolderSource
+from office365.migration.outlook.adapters import MANIFEST_NAME, EmlTreeTarget, MailFolderSource
 from office365.migration.outlook.assessor import MailboxAssessor
 from office365.migration.outlook.calendar_adapters import (
     CalendarSource,
     CalendarTarget,
-    IcsExportTarget,
     IcsTreeSource,
+    IcsTreeTarget,
 )
 from office365.migration.outlook.calendar_models import (
     EVENT_COLUMNS,
@@ -29,8 +32,8 @@ from office365.migration.outlook.calendar_models import (
 from office365.migration.outlook.contacts_adapters import (
     ContactSource,
     ContactTarget,
-    VcfExportTarget,
     VcfTreeSource,
+    VcfTreeTarget,
 )
 from office365.migration.outlook.contacts_models import (
     CONTACT_COLUMNS,
@@ -38,7 +41,7 @@ from office365.migration.outlook.contacts_models import (
     ContactImportOptions,
     ContactRecord,
 )
-from office365.migration.outlook.eml_import import EmlTreeSource, MailboxTarget
+from office365.migration.outlook.eml_import import EmlTreeSource, MailFolderTarget
 from office365.migration.outlook.models import (
     MAX_IMPORT_MIME_BYTES,
     MESSAGE_COLUMNS,
@@ -68,20 +71,20 @@ __all__ = [
     "ContactTarget",
     "EmlTreeSource",
     "EventRecord",
-    "IcsExportTarget",
+    "IcsTreeTarget",
     "IcsTreeSource",
     "MailExportOptions",
-    "MailExportTarget",
+    "EmlTreeTarget",
     "MailFolderData",
     "MailFolderSource",
     "MailImportOptions",
     "MailboxAssessor",
     "MailboxFolderRecord",
     "MailboxFolderScan",
-    "MailboxTarget",
+    "MailFolderTarget",
     "MessageRecord",
     "OutlookOptions",
-    "VcfExportTarget",
+    "VcfTreeTarget",
     "VcfTreeSource",
     "mime_digest",
     "outlook_scan_pairs",

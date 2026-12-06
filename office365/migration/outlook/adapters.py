@@ -14,10 +14,10 @@ source/target that speak to its own collection. This module is where the mail on
 because the export tree's shape was written for mail first::
 
     from office365.migration import MigrationJob
-    from office365.migration.outlook import MailExportOptions, MailExportTarget, MailFolderSource
+    from office365.migration.outlook import MailExportOptions, EmlTreeTarget, MailFolderSource
 
     folder = client.me.mail_folders["inbox"].get().execute_query()
-    job = MigrationJob(MailFolderSource(folder), MailExportTarget("./mailbox-export"))
+    job = MigrationJob(MailFolderSource(folder), EmlTreeTarget("./mailbox-export"))
     job.plan()
     job.run()
     print(job.verify().summary())
@@ -427,7 +427,7 @@ class SidecarTreeSource(DataSource, Generic[_TreeRecord]):
         return self._record(item).checksum(self.read(item), self._options)
 
 
-class MailExportTarget(SidecarTreeTarget):
+class EmlTreeTarget(SidecarTreeTarget):
     """Writes a portable EML tree: one ``.eml`` plus one JSON sidecar per message."""
 
     fidelity_dimensions = MAIL_EXPORT_DIMENSIONS
@@ -455,7 +455,7 @@ def folder_chain(item: MigrationItem, record: Type[Record]) -> tuple[str, list[s
 __all__ = [
     "MANIFEST_NAME",
     "SIDECAR_SUFFIX",
-    "MailExportTarget",
+    "EmlTreeTarget",
     "MailFolderSource",
     "ServiceSource",
     "SidecarTreeSource",

@@ -4,10 +4,10 @@ The other half of :mod:`office365.migration.outlook.adapters`: that module turns
 mailbox into a portable ``.eml`` tree, this one puts the tree into a mailbox::
 
     from office365.migration import MigrationJob
-    from office365.migration.outlook import EmlTreeSource, MailboxTarget
+    from office365.migration.outlook import EmlTreeSource, MailFolderTarget
 
     inbox = client.me.mail_folders["inbox"].get().execute_query()
-    job = MigrationJob(EmlTreeSource("./mailbox-export"), MailboxTarget(inbox))
+    job = MigrationJob(EmlTreeSource("./mailbox-export"), MailFolderTarget(inbox))
     job.plan()
     job.run()
     print(job.verify().summary())
@@ -64,7 +64,7 @@ class EmlTreeSource(SidecarTreeSource[MessageRecord]):
     sidecar_required = False
 
 
-class MailboxTarget(DataTarget):
+class MailFolderTarget(DataTarget):
     """Writes RFC 822 messages into a mailbox folder, creating the folder chain.
 
     The target folder is the import root: a source directory path becomes a chain of
@@ -198,4 +198,4 @@ class MailboxTarget(DataTarget):
         stub.update().execute_query()
 
 
-__all__ = ["EmlTreeSource", "MailboxTarget", "SIDECAR_SUFFIX"]
+__all__ = ["EmlTreeSource", "MailFolderTarget", "SIDECAR_SUFFIX"]

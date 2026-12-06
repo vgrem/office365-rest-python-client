@@ -27,9 +27,9 @@ ids, read state, Outlook categories, conversation id, folder path — and
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import MailExportTarget, MailFolderSource
+from office365.migration.outlook import EmlTreeTarget, MailFolderSource
 
-job = MigrationJob(MailFolderSource(folder), MailExportTarget("./mailbox-export"))
+job = MigrationJob(MailFolderSource(folder), EmlTreeTarget("./mailbox-export"))
 job.plan()
 job.run()
 print(job.verify().summary())
@@ -74,9 +74,9 @@ uv run python examples/outlook/migration/export/export_calendar_ics.py --output 
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import CalendarSource, IcsExportTarget
+from office365.migration.outlook import CalendarSource, IcsTreeTarget
 
-job = MigrationJob(CalendarSource(calendar), IcsExportTarget("./calendar-export"))
+job = MigrationJob(CalendarSource(calendar), IcsTreeTarget("./calendar-export"))
 job.plan()
 job.run()
 print(job.verify().summary())
@@ -119,9 +119,9 @@ uv run python examples/outlook/migration/export/export_contacts_vcf.py --output 
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import ContactSource, VcfExportTarget
+from office365.migration.outlook import ContactSource, VcfTreeTarget
 
-job = MigrationJob(ContactSource(folder), VcfExportTarget("./contacts-export"))
+job = MigrationJob(ContactSource(folder), VcfTreeTarget("./contacts-export"))
 job.plan()
 job.run()
 print(job.verify().summary())

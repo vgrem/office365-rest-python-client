@@ -24,7 +24,7 @@ from pathlib import Path
 
 from office365.graph_client import GraphClient
 from office365.migration import MigrationJob, MigrationOptions, migration_client
-from office365.migration.outlook import MailExportOptions, MailExportTarget, MailFolderSource
+from office365.migration.outlook import EmlTreeTarget, MailExportOptions, MailFolderSource
 from tests.settings import client_id, password, tenant, username
 
 
@@ -45,7 +45,7 @@ def main():
     options = MailExportOptions(include_subfolders=not args.flat, include_drafts=not args.no_drafts)
     job = MigrationJob(
         MailFolderSource(folder, options),
-        MailExportTarget(output),
+        EmlTreeTarget(output),
         options=MigrationOptions(preserve_timestamps=args.preserve_timestamps),
     )
 

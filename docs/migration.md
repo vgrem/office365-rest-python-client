@@ -174,7 +174,7 @@ children, and a list item is keyed by its source item id — retitling it is a
 | `JsonFileSource` / `JsonFileTarget` | both | record payloads (one JSON file per item) |
 | `SharePointLibrarySource` / `SharePointLibraryTarget` | both | files + folders (recursive) + folder column values and system metadata |
 | `SharePointListSource` / `SharePointListTarget` | both | list items as records |
-| `MailFolderSource` / `MailExportTarget` | export | mail as a portable EML tree (`office365.migration.outlook`) |
+| `MailFolderSource` / `EmlTreeTarget` | export | mail as a portable EML tree (`office365.migration.outlook`) |
 | `TeamsArchiveSource` / `TeamsArchiveTarget` | both | Teams archives |
 
 ### Migrating list items
@@ -313,16 +313,16 @@ Two honest limits remain:
 
 A mailbox export is the same job as a file migration: `MailFolderSource`
 enumerates messages as items (one per message, its envelope carried in
-`item.metadata`), and `MailExportTarget` writes a portable EML tree.
+`item.metadata`), and `EmlTreeTarget` writes a portable EML tree.
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import MailExportOptions, MailExportTarget, MailFolderSource
+from office365.migration.outlook import MailExportOptions, EmlTreeTarget, MailFolderSource
 
 folder = client.me.mail_folders["inbox"].get().execute_query()
 job = MigrationJob(
     MailFolderSource(folder, MailExportOptions(include_subfolders=True)),
-    MailExportTarget("./mailbox-export"),
+    EmlTreeTarget("./mailbox-export"),
 )
 job.plan()
 job.run()
@@ -363,15 +363,15 @@ shows the flags (`--flat`, `--no-drafts`, `--preserve-timestamps`).
 ### Importing an EML tree
 
 The inverse is the same job with the adapters swapped: `EmlTreeSource` reads the
-`.eml` files (the sidecar becomes the item's envelope) and `MailboxTarget` writes
+`.eml` files (the sidecar becomes the item's envelope) and `MailFolderTarget` writes
 each message through Graph's MIME import, recreating the folder chain.
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import EmlTreeSource, MailImportOptions, MailboxTarget
+from office365.migration.outlook import EmlTreeSource, MailImportOptions, MailFolderTarget
 
 inbox = client.me.mail_folders["inbox"].get().execute_query()
-job = MigrationJob(EmlTreeSource("./mailbox-export"), MailboxTarget(inbox, MailImportOptions()))
+job = MigrationJob(EmlTreeSource("./mailbox-export"), MailFolderTarget(inbox, MailImportOptions()))
 job.plan()
 job.run()
 print(job.verify().summary())  # semantic digest, not bytes: Exchange re-serializes MIME
@@ -404,15 +404,15 @@ Four honest limits, all Exchange's rather than the adapter's:
 ### Exporting a calendar
 
 A calendar exports through the same job with a different pair of adapters:
-`CalendarSource` enumerates one item per event, `IcsExportTarget` writes an
+`CalendarSource` enumerates one item per event, `IcsTreeTarget` writes an
 iCalendar document plus the same kind of sidecar.
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import CalendarSource, IcsExportTarget
+from office365.migration.outlook import CalendarSource, IcsTreeTarget
 
 calendar = client.me.calendar.get().execute_query()
-job = MigrationJob(CalendarSource(calendar), IcsExportTarget("./calendar-export"))
+job = MigrationJob(CalendarSource(calendar), IcsTreeTarget("./calendar-export"))
 job.plan()
 job.run()
 print(job.verify().summary())  # each .ics's MD5 vs the document rendered from the source event
@@ -544,10 +544,10 @@ a sidecar, and a `manifest.jsonl` at the root.
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import ContactSource, VcfExportTarget
+from office365.migration.outlook import ContactSource, VcfTreeTarget
 
 contacts = client.me.contact_folders["contacts"].get().execute_query()
-job = MigrationJob(ContactSource(contacts), VcfExportTarget("./contacts-export"))
+job = MigrationJob(ContactSource(contacts), VcfTreeTarget("./contacts-export"))
 job.plan()
 job.run()
 print(job.verify().summary())  # each .vcf's MD5 vs the document rendered from the source contact

@@ -3,10 +3,10 @@
 Export a calendar::
 
     from office365.migration import MigrationJob
-    from office365.migration.outlook import CalendarExportOptions, CalendarSource, IcsExportTarget
+    from office365.migration.outlook import CalendarExportOptions, CalendarSource, IcsTreeTarget
 
     calendar = client.me.calendar.get().execute_query()
-    job = MigrationJob(CalendarSource(calendar), IcsExportTarget("./calendar-export"))
+    job = MigrationJob(CalendarSource(calendar), IcsTreeTarget("./calendar-export"))
     job.plan()
     job.run()
     print(job.verify().summary())
@@ -146,7 +146,7 @@ class CalendarSource(ServiceSource[Event]):
         return checksum(self.read(item))
 
 
-class IcsExportTarget(SidecarTreeTarget):
+class IcsTreeTarget(SidecarTreeTarget):
     """Writes a portable ICS tree: one ``.ics`` plus one JSON sidecar per event."""
 
     fidelity_dimensions = CALENDAR_EXPORT_DIMENSIONS
@@ -327,4 +327,4 @@ def _prefer_zone(zone: str) -> Callable[[RequestOptions], None]:
     return handler
 
 
-__all__ = ["CalendarSource", "CalendarTarget", "IcsExportTarget", "IcsTreeSource"]
+__all__ = ["CalendarSource", "CalendarTarget", "IcsTreeTarget", "IcsTreeSource"]

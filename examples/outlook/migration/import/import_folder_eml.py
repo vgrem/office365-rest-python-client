@@ -22,7 +22,7 @@ from pathlib import Path
 
 from office365.graph_client import GraphClient
 from office365.migration import MigrationJob
-from office365.migration.outlook import EmlTreeSource, MailboxTarget, MailImportOptions
+from office365.migration.outlook import EmlTreeSource, MailFolderTarget, MailImportOptions
 from tests.settings import client_id, password, tenant, username
 
 
@@ -44,7 +44,7 @@ def main():
         restore_categories=not args.no_categories,
         root_name=args.root_name,
     )
-    job = MigrationJob(EmlTreeSource(source), MailboxTarget(folder, options))
+    job = MigrationJob(EmlTreeSource(source), MailFolderTarget(folder, options))
 
     job.plan()
     print(f"Planned {len(job.manifest)} messages from {source}")

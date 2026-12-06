@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PrivilegedAccessScheduleRequest`, a PIM activation; Intune keeps the tenant seat because
   the seat it requires belongs to the device's user, which is a different question.
 
+- **An Outlook adapter is named by what it talks to and which way the data flows.** The two
+  halves of one export were named in two vocabularies: `MailFolderSource` reads the service and
+  `MailExportTarget` writes the tree, so the direction was said twice, once as `Source`/`Target`
+  and once as `Export`/`Import`. The tree half is now named by the artefact it holds, with
+  `Tree` saying it is that tree: `EmlTreeTarget`, `IcsTreeTarget`, `VcfTreeTarget`, pairing with
+  the `EmlTreeSource`/`IcsTreeSource`/`VcfTreeSource` that already read them back. `MailboxTarget`
+  becomes `MailFolderTarget`, because the folder inside the mailbox is what it holds and what its
+  source pairs with. Nothing else moved: an export is
+  `MailFolderSource` -> `EmlTreeTarget` and the import is `EmlTreeSource` -> `MailFolderTarget`.
+
 ### Added
 
 - **`--id` names the item a command acts on.** A command's object had to be reachable from the

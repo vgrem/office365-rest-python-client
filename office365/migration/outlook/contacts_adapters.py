@@ -3,10 +3,10 @@
 Export a contact folder::
 
     from office365.migration import MigrationJob
-    from office365.migration.outlook import ContactExportOptions, ContactSource, VcfExportTarget
+    from office365.migration.outlook import ContactExportOptions, ContactSource, VcfTreeTarget
 
     folder = client.me.contact_folders.get().execute_query()[0]
-    job = MigrationJob(ContactSource(folder), VcfExportTarget("./contacts-export"))
+    job = MigrationJob(ContactSource(folder), VcfTreeTarget("./contacts-export"))
     job.plan()
     job.run()
     print(job.verify().summary())
@@ -121,7 +121,7 @@ class ContactSource(FolderTreeSource[Contact]):
         return checksum(self.read(item))
 
 
-class VcfExportTarget(SidecarTreeTarget):
+class VcfTreeTarget(SidecarTreeTarget):
     """Writes a portable vCard tree: one ``.vcf`` plus one JSON sidecar per contact."""
 
     fidelity_dimensions = CONTACTS_EXPORT_DIMENSIONS
@@ -282,4 +282,4 @@ class ContactTarget(DataTarget):
         return cached
 
 
-__all__ = ["ContactSource", "ContactTarget", "VcfExportTarget", "VcfTreeSource"]
+__all__ = ["ContactSource", "ContactTarget", "VcfTreeTarget", "VcfTreeSource"]

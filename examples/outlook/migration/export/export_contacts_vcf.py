@@ -23,7 +23,7 @@ from pathlib import Path
 
 from office365.graph_client import GraphClient
 from office365.migration import MigrationJob, MigrationOptions
-from office365.migration.outlook import ContactExportOptions, ContactSource, VcfExportTarget
+from office365.migration.outlook import ContactExportOptions, ContactSource, VcfTreeTarget
 from tests.settings import client_id, password, tenant, username
 
 
@@ -50,7 +50,7 @@ def main():
     )
     job = MigrationJob(
         ContactSource(folder, options),
-        VcfExportTarget(output),
+        VcfTreeTarget(output),
         options=MigrationOptions(preserve_timestamps=args.preserve_timestamps),
     )
 

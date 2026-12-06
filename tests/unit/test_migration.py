@@ -39,7 +39,7 @@ from office365.migration.fidelity import FidelityStatus, describe_fidelity
 from office365.migration.manifest import Manifest
 from office365.migration.map import ContentTypeMap
 from office365.migration.offline import offline_context, offline_sharepoint_context
-from office365.migration.outlook.calendar_adapters import IcsExportTarget
+from office365.migration.outlook.calendar_adapters import IcsTreeTarget
 from office365.migration.outlook.fidelity import CALENDAR_EXPORT_DIMENSIONS
 from office365.migration.sharepoint import SharePointAssessmentOptions
 from office365.migration.sharepoint import structure as structure_module
@@ -713,7 +713,7 @@ def test_a_product_that_names_its_own_dimensions_is_not_probed(tmp_path) -> None
     The export target carries the calendar's table, and the engine reads it instead of
     answering fourteen questions about a product this pair has nothing to do with.
     """
-    report = describe_fidelity(FileSystemSource(tmp_path), IcsExportTarget(tmp_path), MigrationOptions())
+    report = describe_fidelity(FileSystemSource(tmp_path), IcsTreeTarget(tmp_path), MigrationOptions())
 
     assert report.dimensions == {name: status.value for name, (status, _) in CALENDAR_EXPORT_DIMENSIONS.items()}
     assert "views" not in report.dimensions

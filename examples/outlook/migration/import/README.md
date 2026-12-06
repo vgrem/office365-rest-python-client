@@ -18,9 +18,9 @@ uv run python examples/outlook/migration/import/import_folder_eml.py \
 
 ```py
 from office365.migration import MigrationJob
-from office365.migration.outlook import EmlTreeSource, MailImportOptions, MailboxTarget
+from office365.migration.outlook import EmlTreeSource, MailImportOptions, MailFolderTarget
 
-job = MigrationJob(EmlTreeSource("./mailbox-export"), MailboxTarget(folder, MailImportOptions()))
+job = MigrationJob(EmlTreeSource("./mailbox-export"), MailFolderTarget(folder, MailImportOptions()))
 job.plan()
 job.run()
 print(job.verify().summary())
@@ -38,7 +38,7 @@ print(job.verify().summary())
 - **Flags MIME does not carry** — read state, Outlook categories, importance. Those
   cost one extra `PATCH` per message, and only when Exchange's default differs from
   the exported value (`--no-read-state`, `--no-categories` turn it off).
-- **Idempotency.** `MailboxTarget.exists()` matches on `internetMessageId` inside the
+- **Idempotency.** `MailFolderTarget.exists()` matches on `internetMessageId` inside the
   target folder, so a re-run — after a throttle, a crash, or with more mail added to
   the tree — skips what is already there instead of duplicating it.
 
